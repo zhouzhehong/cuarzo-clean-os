@@ -1,0 +1,62 @@
+name: Build Cuarzo Clean OS ISO
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Ensure GitHub Release exists for build assets
+        run: |
+          gh release view v0.1.0 || gh release create v0.1.0 --target "${{ github.sha }}" \
+            --title "Cuarzo Clean OS 0.1" \
+            --notes "Vanilla Linux 7.4 kernel + Debian 13 minbase + native Cuarzo desktop. Automated build by GitHub Actions."
+          echo "Build started at $(date -u)" > status.txt
+          gh release upload v0.1.0 --clobber status.txt
+
+      - name: Build kernel + rootfs + ISO + QEMU boot test
+        timeout-minutes: 105
+        run: |
+          sudo python3 scripts/build_all.py > build.log 2>&1 &
+          BPID=$!
+          while kill -0 $BPID 2>/dev/null; do
+            { date -u; echo "--- build.log tail ---"; tail -n 30 build.log; } > status.txt
+            gh release upload v0.1.0 --clobber status.txt || true
+            sleep 40
+          done
+          if ! wait $BPID; then
+            echo "=== BUILD FAILED ===" > build-failure-log.txt
+            tail -n 200 build.log >> build-failure-log.txt
+            gh release upload v0.1.0 --clobber build-failure-log.txt || true
+            exit 1
+          fi
+          { date -u; echo "BUILD & QEMU STAGE SUCCEEDED"; tail -n 50 build.log; } > status.txt
+          gh release upload v0.1.0 --clobber status.txt
+
+      - name: Publish ISO, screenshots and audit reports to Release
+        if: success()
+        run: |
+          ls -lh out/
+          gh release upload v0.1.0 --clobber \
+            out/Cuarzo-Clean-OS-0.1-amd64.iso \
+            out/SHA256SUMS.txt \
+            out/FINAL_AUDIT.txt \
+            out/kernel-config-7.4-cuarzo \
+            out/qemu_serial_tail.txt \
+            out/qemu_shots/*.png
+          echo "SUCCESS - all assets uploaded" > status.txt
+          gh release upload v0.1.0 --clobber status.txt
