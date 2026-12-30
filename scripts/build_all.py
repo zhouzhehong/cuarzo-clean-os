@@ -157,11 +157,13 @@ try:
     write_chroot('/etc/apt/sources.list.d/cuarzo.list',
                  'deb [signed-by=/etc/apt/keyrings/cuarzo.gpg] https://download.opensuse.org/repositories/home:/cuarzo/Debian_13/ /\n')
     write_chroot('/usr/sbin/policy-rc.d', '#!/bin/sh\nexit 101\n', mode='0755')
+    write_chroot('/etc/apt/apt.conf.d/99parallel',
+                 'Acquire::http::Max-Connections "12";\nAcquire::https::Max-Connections "12";\nAcquire::Retries "5";\n')
     run(f'sudo rm -f {CHROOT}/etc/resolv.conf && sudo cp -L /etc/resolv.conf {CHROOT}/etc/resolv.conf')
 
     mount_chroot()
     try:
-        crun('apt-get update -o Acquire::Retries=3 -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60')
+        crun('apt-get update -o Acquire::Retries=5 -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60')
         allowlist = [
             'systemd-sysv','libpam-systemd','udev','dbus','dbus-user-session','kmod','initramfs-tools',
             'locales','console-setup','keyboard-configuration','sudo','ca-certificates','rsync','pciutils','usbutils',
@@ -176,9 +178,19 @@ try:
             'calamares','calamares-settings-debian','greetd','tuigreet',
             'foot','mousepad','xfce4-taskmanager','btop'
         ]
-        crun('apt-get install -y --no-install-recommends -o Acquire::ForceIPv4=true -o Acquire::Retries=3 '
-             + ' '.join(allowlist))
+        inst_cmd = ('apt-get install -y --no-install-recommends --fix-missing -o Acquire::ForceIPv4=true '
+                    '-o Acquire::Retries=5 ' + ' '.join(allowlist))
+        installed_ok = False
+        for attempt in range(1, 6):
+            rc = crun(inst_cmd, check=False)
+            if rc == 0:
+                installed_ok = True
+                break
+            log(f'apt-get install attempt {attempt} failed (rc={rc}), retrying in 5s...')
+            time.sleep(5)
+        assert installed_ok, 'apt-get install failed after 5 attempts'
 
+        # Force key drivers into initramfs so display/Wi-Fi/sound/USB work on real hardware
         write_chroot('/etc/initramfs-tools/modules',
                      'i915\niwlwifi\niwlmvm\nvirtio_gpu\nsnd_hda_intel\nsnd_hda_codec_realtek\nsnd_hda_codec_hdmi\n')
 
@@ -200,6 +212,7 @@ try:
     finally:
         unmount_chroot()
 
+    # ---------------- Audit & system configuration ----------------
     log('=== Stage 4: Strict purity audit + system config ===')
     pkgs_out = crun('dpkg-query -W -f=\'${Package}\\t${Architecture}\\t${Version}\\n\'')
     plist = [l.split('\t') for l in pkgs_out.splitlines() if '\t' in l]
@@ -383,6 +396,7 @@ StartupNotify=true
     ] + sorted(f'{p[0]} ({p[1]}) {p[2]}' for p in plist)
     open(f'{OUT}/FINAL_AUDIT.txt', 'w').write('\n'.join(audit_lines) + '\n')
 
+    # ---------------- Stage 5: Pack squashfs + BIOS/UEFI hybrid ISO ----------------
     log('=== Stage 5: Pack squashfs and GRUB hybrid ISO ===')
     run(f'sudo rm -rf {ISOROOT} && sudo mkdir -p {ISOROOT}/live {ISOROOT}/boot/grub/fonts {ISOROOT}/.disk')
     run(['sudo', 'cp', f'{CHROOT}/boot/vmlinuz-{krel}', f'{ISOROOT}/live/vmlinuz'])
@@ -408,15 +422,15 @@ set gfxpayload=keep
 if [ -f $prefix/fonts/unicode.pf2 ]; then
     loadfont $prefix/fonts/unicode.pf2
 fi
-terminal_output gfxterm
+if terminal_output gfxterm; then true; else terminal_output console; fi
 
 menuentry "Cuarzo Clean OS - Live Try Desktop" {
-    linux /live/vmlinuz boot=live components locales=zh_CN.UTF-8 keyboard-layouts=us console=ttyS0 console=tty0 quiet splash
+    linux /live/vmlinuz boot=live components locales=zh_CN.UTF-8 keyboard-layouts=us console=tty0 console=ttyS0 quiet splash
     initrd /live/initrd.img
 }
 
 menuentry "Cuarzo Clean OS - Safe Graphics (nomodeset)" {
-    linux /live/vmlinuz boot=live components nomodeset locales=zh_CN.UTF-8 keyboard-layouts=us console=ttyS0 console=tty0
+    linux /live/vmlinuz boot=live components nomodeset locales=zh_CN.UTF-8 keyboard-layouts=us console=tty0 console=ttyS0
     initrd /live/initrd.img
 }
 '''
@@ -425,6 +439,7 @@ menuentry "Cuarzo Clean OS - Safe Graphics (nomodeset)" {
     iso_path = f'{OUT}/Cuarzo-Clean-OS-0.1-amd64.iso'
     if os.path.exists(iso_path): os.remove(iso_path)
     run(f'sudo grub-mkrescue -o {iso_path} {ISOROOT} -volid CUARZO_OS_0_1', timeout=900)
+    log('El Torito boot records:\n' + out(f'xorriso -indev {iso_path} -report_el_torito plain 2>/dev/null || true'))
     run(f'sudo chown $(id -u):$(id -g) {iso_path} || true', check=False)
     os.chmod(iso_path, 0o644)
     iso_sz = os.path.getsize(iso_path)
@@ -438,6 +453,7 @@ menuentry "Cuarzo Clean OS - Safe Graphics (nomodeset)" {
     with open(f'{OUT}/FINAL_AUDIT.txt', 'a') as fa:
         fa.write(f'\nISO size: {iso_sz} bytes ({iso_sz/1024/1024:.1f} MiB)\nSHA256: {h.hexdigest()}\n')
 
+    # ---------------- Stage 6: QEMU real boot + screenshots + memory report ----------------
     log('=== Stage 6: QEMU boot verification with screenshots ===')
     shot_dir = f'{OUT}/qemu_shots'
     os.makedirs(shot_dir, exist_ok=True)

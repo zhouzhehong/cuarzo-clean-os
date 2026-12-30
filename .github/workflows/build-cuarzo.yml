@@ -25,6 +25,7 @@ jobs:
           gh release view v0.1.0 || gh release create v0.1.0 --target "${{ github.sha }}" \
             --title "Cuarzo Clean OS 0.1" \
             --notes "Vanilla Linux 7.4 kernel + Debian 13 minbase + native Cuarzo desktop. Automated build by GitHub Actions."
+          gh release delete-asset v0.1.0 build-failure-log.txt -y || true
           echo "Build started at $(date -u)" > status.txt
           gh release upload v0.1.0 --clobber status.txt
 
