@@ -90,17 +90,34 @@ try:
         run('sudo udevadm trigger --name-match=kvm || true')
         run('sudo chmod 666 /dev/kvm || true', check=False)
 
-    # ---------------- Stage 2: Vanilla Linux 7.4 kernel ----------------
-    log('=== Stage 2: Vanilla Linux 7.4 mainline kernel build ===')
+    # ---------------- Stage 2: Vanilla Linux 7.4 kernel (cached) ----------------
+    log('=== Stage 2: Vanilla Linux 7.4 mainline kernel ===')
+    kcache = '/tmp/cb_kernel_cache'
+    run(f'sudo mkdir -p {kcache} && sudo chmod -R a+rX {kcache}')
+    modstage = '/tmp/mod_stage'
+    cached = os.path.exists(f'{kcache}/bzImage') and os.path.exists(f'{kcache}/modules.tar.zst') and os.path.exists(f'{kcache}/krel.txt')
     ksrc_root = '/tmp/kern7_4'
-    run(f'sudo rm -rf {ksrc_root} && sudo mkdir -p {ksrc_root}')
-    tgz = f'{ksrc_root}/linux-7.4.tar.xz'
-    run(f'curl -fL --retry 5 -o {tgz} https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz', timeout=900)
-    run(f'sudo tar -xf {tgz} -C {ksrc_root}')
     SRC = f'{ksrc_root}/linux-7.4'
 
-    run('make defconfig', cwd=SRC)
-    run(f'''cd {SRC} && ./scripts/config \
+    if cached:
+        log('KERNEL CACHE HIT - reusing prebuilt kernel artifacts!')
+        run('sudo chmod -R u+rwX /tmp/cb_kernel_cache')
+        krel = open(f'{kcache}/krel.txt').read().strip()
+        run(f'sudo rm -rf {modstage}')
+        run(f'sudo tar --zstd -xf {kcache}/modules.tar.zst -C /tmp')
+        run(f'sudo cp {kcache}/bzImage /tmp/bzImage_cached')
+        run(f'sudo cp {kcache}/kernel-config /tmp/kernel_config_cached')
+        open(KREL_FILE, 'w').write(krel)
+        run('sudo chown $(id -u):$(id -g) /tmp/bzImage_cached /tmp/kernel_config_cached')
+        shutil.copy2('/tmp/kernel_config_cached', f'{OUT}/kernel-config-7.4-cuarzo')
+    else:
+        log('KERNEL CACHE MISS - compiling Linux 7.4 from source...')
+        run(f'sudo rm -rf {ksrc_root} && sudo mkdir -p {ksrc_root}')
+        tgz = f'{ksrc_root}/linux-7.4.tar.xz'
+        run(f'curl -fL --retry 5 -o {tgz} https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz', timeout=900)
+        run(f'sudo tar -xf {tgz} -C {ksrc_root}')
+        run('make defconfig', cwd=SRC)
+        run(f'''cd {SRC} && ./scripts/config \
   --set-str SYSTEM_TRUSTED_KEYS "" \
   --set-str SYSTEM_REVOCATION_KEYS "" \
   --set-str LOCALVERSION "-cuarzo" \
@@ -121,24 +138,31 @@ try:
   -m SND_HDA_INTEL -m SND_HDA_CODEC_REALTEK -m SND_HDA_CODEC_GENERIC -m SND_HDA_CODEC_HDMI \
   -d MEDIA_SUPPORT -d KVM -d VIRTUALIZATION -d INFINIBAND -d STAGING -d CAN -d NFC \
   -d USB_SERIAL -d INPUT_TOUCHSCREEN''')
-    run('make olddefconfig', cwd=SRC)
-    cfg_lines = open(f'{SRC}/.config').read().splitlines()
-    n_mod = sum(1 for l in cfg_lines if l.endswith('=m'))
-    log(f'Kernel (=m) module count: {n_mod}')
-    for must in ('CONFIG_EXT4_FS=y', 'CONFIG_SQUASHFS=y', 'CONFIG_OVERLAY_FS=y', 'CONFIG_USB_STORAGE=y',
-                 'CONFIG_BLK_DEV_SR=y', 'CONFIG_BLK_DEV_LOOP=y', 'CONFIG_BLK_DEV_NVME=y', 'CONFIG_SATA_AHCI=y',
-                 'CONFIG_DRM_I915=m', 'CONFIG_IWLWIFI=m', 'CONFIG_IWLMVM=m'):
-        assert must in cfg_lines, f'Missing config {must}'
-    assert '# CONFIG_DRM_NOUVEAU is not set' in cfg_lines
+        run('make olddefconfig', cwd=SRC)
+        cfg_lines = open(f'{SRC}/.config').read().splitlines()
+        n_mod = sum(1 for l in cfg_lines if l.endswith('=m'))
+        log(f'Kernel (=m) module count: {n_mod}')
+        for must in ('CONFIG_EXT4_FS=y', 'CONFIG_SQUASHFS=y', 'CONFIG_OVERLAY_FS=y', 'CONFIG_USB_STORAGE=y',
+                     'CONFIG_BLK_DEV_SR=y', 'CONFIG_BLK_DEV_LOOP=y', 'CONFIG_BLK_DEV_NVME=y', 'CONFIG_SATA_AHCI=y',
+                     'CONFIG_DRM_I915=m', 'CONFIG_IWLWIFI=m', 'CONFIG_IWLMVM=m'):
+            assert must in cfg_lines, f'Missing config {must}'
+        assert '# CONFIG_DRM_NOUVEAU is not set' in cfg_lines
 
-    run('make -j$(nproc) bzImage modules', cwd=SRC)
-    modstage = '/tmp/mod_stage'
-    run(f'sudo rm -rf {modstage}')
-    run(f'make modules_install INSTALL_MOD_PATH={modstage} INSTALL_MOD_STRIP=1', cwd=SRC)
-    krel = out(f'make -C {SRC} -s kernelrelease')
-    log(f'Kernel release string: {krel}')
-    open(KREL_FILE, 'w').write(krel)
-    shutil.copy2(f'{SRC}/.config', f'{OUT}/kernel-config-7.4-cuarzo')
+        run('make -j$(nproc) bzImage modules', cwd=SRC)
+        run(f'sudo rm -rf {modstage}')
+        run(f'make modules_install INSTALL_MOD_PATH={modstage} INSTALL_MOD_STRIP=1', cwd=SRC)
+        krel = out(f'make -C {SRC} -s kernelrelease')
+        log(f'Kernel release string: {krel}')
+        open(KREL_FILE, 'w').write(krel)
+        shutil.copy2(f'{SRC}/.config', f'{OUT}/kernel-config-7.4-cuarzo')
+        run(f'sudo cp {SRC}/arch/x86/boot/bzImage {kcache}/bzImage')
+        run(f'sudo cp {SRC}/.config {kcache}/kernel-config')
+        run(f'sudo tar --zstd -cf {kcache}/modules.tar.zst -C {modstage} lib/modules/{krel}')
+        open('/tmp/krel_tmp', 'w').write(krel)
+        run(f'sudo cp /tmp/krel_tmp {kcache}/krel.txt')
+        run(f'sudo chmod -R a+rX {kcache}')
+
+    SRC = f'{ksrc_root}/linux-7.4'
 
     # ---------------- Stage 3: Debian 13 minbase chroot ----------------
     log('=== Stage 3: Build Debian 13 minbase chroot + native Cuarzo desktop ===')
@@ -178,28 +202,30 @@ try:
             'calamares','calamares-settings-debian','greetd','tuigreet',
             'foot','mousepad','xfce4-taskmanager','btop'
         ]
-        inst_cmd = ('apt-get install -y --no-install-recommends --fix-missing -o Acquire::ForceIPv4=true '
+        inst_cmd = ('apt-get install -y --no-install-recommends -o Acquire::ForceIPv4=true '
                     '-o Acquire::Retries=5 ' + ' '.join(allowlist))
         installed_ok = False
         for attempt in range(1, 6):
-            rc = crun(inst_cmd, check=False)
-            if rc == 0:
+            try:
+                crun(inst_cmd, check=True)
                 installed_ok = True
                 break
-            log(f'apt-get install attempt {attempt} failed (rc={rc}), retrying in 5s...')
-            time.sleep(5)
+            except RuntimeError as err:
+                log(f'apt-get install attempt {attempt} failed, retrying in 5s: {str(err)[:300]}')
+                time.sleep(5)
         assert installed_ok, 'apt-get install failed after 5 attempts'
 
-        # Force key drivers into initramfs so display/Wi-Fi/sound/USB work on real hardware
         write_chroot('/etc/initramfs-tools/modules',
                      'i915\niwlwifi\niwlmvm\nvirtio_gpu\nsnd_hda_intel\nsnd_hda_codec_realtek\nsnd_hda_codec_hdmi\n')
 
         krel = open(KREL_FILE).read().strip()
+        bz_src = '/tmp/bzImage_cached' if cached else f'{SRC}/arch/x86/boot/bzImage'
+        cfg_src = '/tmp/kernel_config_cached' if cached else f'{SRC}/.config'
         run(f'sudo rm -rf {CHROOT}/lib/modules/{krel}')
         run(f'sudo cp -r {modstage}/lib/modules/{krel} {CHROOT}/lib/modules/{krel}')
         run(f'sudo rm -f {CHROOT}/lib/modules/{krel}/build {CHROOT}/lib/modules/{krel}/source')
-        run(f'sudo cp {SRC}/arch/x86/boot/bzImage {CHROOT}/boot/vmlinuz-{krel}')
-        run(f'sudo cp {SRC}/.config {CHROOT}/boot/config-{krel}')
+        run(f'sudo cp {bz_src} {CHROOT}/boot/vmlinuz-{krel}')
+        run(f'sudo cp {cfg_src} {CHROOT}/boot/config-{krel}')
         crun(f'depmod -a {krel} || true')
         crun(f'update-initramfs -c -k {krel}')
         assert os.path.exists(f'{CHROOT}/boot/initrd.img-{krel}'), 'initrd not generated'
@@ -214,6 +240,7 @@ try:
 
     # ---------------- Audit & system configuration ----------------
     log('=== Stage 4: Strict purity audit + system config ===')
+    mount_chroot()
     pkgs_out = crun('dpkg-query -W -f=\'${Package}\\t${Architecture}\\t${Version}\\n\'')
     plist = [l.split('\t') for l in pkgs_out.splitlines() if '\t' in l]
     names = {p[0] for p in plist}

@@ -20,6 +20,12 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
+      - name: Cache prebuilt Linux 7.4 kernel artifacts
+        uses: actions/cache@v4
+        with:
+          path: /tmp/cb_kernel_cache
+          key: kernel-7.4-cuarzo-v1
+
       - name: Ensure GitHub Release exists for build assets
         run: |
           gh release view v0.1.0 || gh release create v0.1.0 --target "${{ github.sha }}" \
