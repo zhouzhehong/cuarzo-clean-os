@@ -287,22 +287,41 @@ session    optional     pam_systemd.so
 ''')
 
     greetd_bin = '/usr/sbin/greetd' if os.path.exists(f'{CHROOT}/usr/sbin/greetd') else '/usr/bin/greetd'
-    write_chroot('/etc/greetd/config.toml', '''[terminal]
+    session_cmd = '/usr/bin/cuarzo-session'
+    if not os.path.exists(f'{CHROOT}{session_cmd}'):
+        cand = [x for x in ['cuarzo-session', 'startcuarzo', 'cuarzo'] if os.path.exists(f'{CHROOT}/usr/bin/{x}')]
+        if cand:
+            session_cmd = f'/usr/bin/{cand[0]}'
+        else:
+            wsdir = f'{CHROOT}/usr/share/wayland-sessions'
+            if os.path.isdir(wsdir):
+                for fn in sorted(os.listdir(wsdir)):
+                    if 'cuarzo' in fn.lower():
+                        for ln in open(os.path.join(wsdir, fn)).read().splitlines():
+                            if ln.startswith('Exec='):
+                                session_cmd = ln[5:].strip()
+                                break
+    log(f'Selected Cuarzo session command: {session_cmd}')
+    bins = sorted(x for x in os.listdir(f'{CHROOT}/usr/bin') if any(k in x.lower() for k in ('cuarzo', 'shelf', 'firmament', 'crystals', 'desk')))
+    log('Cuarzo-related bins in /usr/bin: ' + ', '.join(bins))
+    log(f'/usr/bin/cuarzo-session exists: {os.path.exists(f"{CHROOT}/usr/bin/cuarzo-session")}')
+
+    write_chroot('/etc/greetd/config.toml', f'''[terminal]
 vt = 7
 
 [default_session]
-command = "/usr/bin/tuigreet --time --asterisks --cmd /usr/bin/cuarzo-session"
+command = "/usr/bin/tuigreet --time --asterisks --cmd {session_cmd}"
 user = "greeter"
 ''')
-    write_chroot('/etc/greetd/config-live.toml', '''[terminal]
+    write_chroot('/etc/greetd/config-live.toml', f'''[terminal]
 vt = 7
 
 [initial_session]
-command = "/usr/bin/cuarzo-session"
+command = "{session_cmd}"
 user = "liveuser"
 
 [default_session]
-command = "/usr/bin/tuigreet --time --asterisks --cmd /usr/bin/cuarzo-session"
+command = "/usr/bin/tuigreet --time --asterisks --cmd {session_cmd}"
 user = "greeter"
 ''')
     write_chroot('/etc/systemd/system-generators/cuarzo-live-autologin', f'''#!/bin/sh
@@ -437,8 +456,17 @@ StartupNotify=true
     open('/tmp/filesystem.size', 'w').write(szb + '\n')
     run(['sudo', 'cp', '/tmp/filesystem.size', f'{ISOROOT}/live/filesystem.size'])
 
-    run(f'sudo mksquashfs {CHROOT} {ISOROOT}/live/filesystem.squashfs -comp zstd -Xcompression-level 15 '
-        f'-b 131072 -processors 4 -noappend', timeout=1800)
+    kcfg_txt = open(cfg_src).read()
+    if 'CONFIG_SQUASHFS_ZSTD=y' in kcfg_txt:
+        sq_comp = ['-comp', 'zstd', '-Xcompression-level', '15']
+    elif 'CONFIG_SQUASHFS_XZ=y' in kcfg_txt:
+        sq_comp = ['-comp', 'xz']
+    else:
+        assert 'CONFIG_SQUASHFS_ZLIB=y' in kcfg_txt, 'No matching squashfs compressor in kernel config'
+        sq_comp = ['-comp', 'gzip']
+    log(f'Using squashfs compression flags matching kernel config: {sq_comp}')
+    run(['sudo', 'mksquashfs', CHROOT, f'{ISOROOT}/live/filesystem.squashfs'] + sq_comp +
+        ['-b', '131072', '-processors', '4', '-noappend'], timeout=1800)
     log(f'Squashfs size: {os.path.getsize(ISOROOT+"/live/filesystem.squashfs")/1024/1024:.1f} MB')
     if os.path.exists('/usr/share/grub/unicode.pf2'):
         run(f'sudo cp /usr/share/grub/unicode.pf2 {ISOROOT}/boot/grub/fonts/unicode.pf2')
@@ -453,7 +481,7 @@ fi
 if terminal_output gfxterm; then true; else terminal_output console; fi
 
 menuentry "Cuarzo Clean OS - Live Try Desktop" {
-    linux /live/vmlinuz boot=live components locales=zh_CN.UTF-8 keyboard-layouts=us console=tty0 console=ttyS0 quiet splash
+    linux /live/vmlinuz boot=live components locales=zh_CN.UTF-8 keyboard-layouts=us console=tty0 console=ttyS0
     initrd /live/initrd.img
 }
 
@@ -491,8 +519,22 @@ menuentry "Cuarzo Clean OS - Safe Graphics (nomodeset)" {
     if os.path.exists(mon_sock): os.remove(mon_sock)
 
     accel = 'kvm:tcg' if os.path.exists('/dev/kvm') else 'tcg'
+    import glob
+    ovmf_codes = sorted(glob.glob('/usr/share/OVMF/OVMF_CODE*.fd')) or sorted(glob.glob('/usr/share/ovmf/OVMF*.fd'))
+    uefi_arg = ''
+    if ovmf_codes:
+        code_src = ovmf_codes[0]
+        var_candidates = [code_src.replace('_CODE', '_VARS'), '/usr/share/OVMF/OVMF_VARS_4M.fd', '/usr/share/OVMF/OVMF_VARS.fd']
+        var_src = next((p for p in var_candidates if os.path.exists(p)), None)
+        if var_src:
+            shutil.copy2(code_src, '/tmp/ovmf_code.fd')
+            shutil.copy2(var_src, '/tmp/ovmf_vars.fd')
+            uefi_arg = '-drive if=pflash,format=raw,unit=0,file=/tmp/ovmf_code.fd,readonly=on -drive if=pflash,format=raw,unit=1,file=/tmp/ovmf_vars.fd'
+            log(f'Using UEFI (OVMF) dual-pflash: {code_src} + {var_src}')
+    else:
+        log('OVMF not found, falling back to BIOS boot')
     qcmd = (f'sudo qemu-system-x86_64 -machine pc,accel={accel} -cpu max -smp 4 -m 3072 '
-            f'-cdrom {iso_path} -boot order=d -vga virtio -display none '
+            f'{uefi_arg} -cdrom {iso_path} -boot order=d -vga virtio -display none '
             f'-serial file:{serial_log} -monitor unix:{mon_sock},server,nowait -no-reboot')
     log('Starting QEMU: ' + qcmd)
     qp = subprocess.Popen(qcmd, shell=True, start_new_session=True)
