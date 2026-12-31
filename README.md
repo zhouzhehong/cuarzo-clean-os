@@ -29,3 +29,24 @@
 ## 关于苹方字体
 
 苹果苹方（PingFang SC）是闭源商业字体，不能打包进公开分发的 ISO 和 GitHub 仓库。镜像内置开源的 `Inter` 英文字体 + `Noto Sans CJK` 中文字体。如需苹方观感，可在进入桌面后自行将合法提取的苹方字体放入 `~/.local/share/fonts/` 并执行 `fc-cache -f` 后通过字体配置替换默认 sans-serif 字体。
+
+## Cuarzo QoS 调度引擎（内置苹果式四级服务质量调度）
+
+本系统内置了纯 C 编写的轻量调度守护 `cuarzo-qosd`（静态编译、零堆内存分配，常驻内存约 1～2 MB），源码位于 `scripts/cuarzo-qosd.c`。构建时由 `scripts/qos_patch.py` 在精确 commit 检出代码上原地注入配置，带严格断言、C 源码 SHA256 与 Shell 语法自检。
+
+内核特性（自编译 Linux 7.4）：
+- `CONFIG_MEMCG=y` / `CONFIG_PSI=y` / `CONFIG_CFS_BANDWIDTH=y`：支持内存保护、PSI 压力感知和后台 CPU 配额。
+- 默认启用桌面完全抢占：`preempt=full`（写入 GRUB 启动参数）。
+
+四级 QoS 分级（映射 macOS 的 UserInteractive / UserInitiated / Background QoS 与 App Nap）：
+- **UI 保护**：合成器与桌面组件自动设为 `nice=-10`、I/O 高优先级、`oom_score_adj=-700`（极端内存耗尽时优先保护桌面不黑屏）；PipeWire/WirePlumber 保留 rtkit 实时音频调度并加 OOM 保护 `-500`。
+- **前台交互应用**：浏览器及其 WebKit 网页子进程、终端 `foot` 及其内部运行程序等保持普通交互优先级，绝不降级。
+- **后台批处理任务**：`updatedb` 等索引/清理任务切到 `SCHED_IDLE`（前台空闲时才运行）。
+- **后台非交互包更新**：`apt`/`dpkg` 若不是用户在终端中手动执行的，自动切到 `SCHED_BATCH` 并限制 I/O 优先级；用户在终端里手动执行不会被限速。
+
+模式切换（终端执行）：
+- `cuarzo-qos-mode`：查看当前模式与主要进程的调度状态。
+- `cuarzo-qos-mode elastic`：苹果式弹性 QoS（默认）。
+- `cuarzo-qos-mode ui-core`：核 0 专属桌面模式（桌面固定在 `ui_cpus`，后台任务固定在 `bg_cpus`）。
+
+配置文件位于 `/etc/cuarzo-qos/`（`qos.conf` 以及各分级 `.list` 列表），修改后执行 `sudo systemctl restart cuarzo-qosd` 生效。

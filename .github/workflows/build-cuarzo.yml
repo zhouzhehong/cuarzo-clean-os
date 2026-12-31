@@ -24,7 +24,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /tmp/cb_kernel_cache
-          key: kernel-7.4-cuarzo-v2
+          key: kernel-7.4-cuarzo-v3-qos
 
       - name: Ensure GitHub Release exists for build assets
         run: |
@@ -34,6 +34,10 @@ jobs:
           gh release delete-asset v0.1.0 build-failure-log.txt -y || true
           echo "Build started at $(date -u)" > status.txt
           gh release upload v0.1.0 --clobber status.txt
+
+      - name: Apply verified QoS build patch
+        run: |
+          python3 scripts/qos_patch.py
 
       - name: Build kernel + rootfs + ISO + QEMU boot test
         timeout-minutes: 105
@@ -59,7 +63,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /tmp/cb_kernel_cache
-          key: kernel-7.4-cuarzo-v2
+          key: kernel-7.4-cuarzo-v3-qos
 
       - name: Publish ISO, screenshots and audit reports to Release
         if: success()
