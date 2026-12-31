@@ -221,6 +221,7 @@ try:
         krel = open(KREL_FILE).read().strip()
         bz_src = '/tmp/bzImage_cached' if cached else f'{SRC}/arch/x86/boot/bzImage'
         cfg_src = '/tmp/kernel_config_cached' if cached else f'{SRC}/.config'
+        run(f'sudo mkdir -p {CHROOT}/lib/modules')
         run(f'sudo rm -rf {CHROOT}/lib/modules/{krel}')
         run(f'sudo cp -r {modstage}/lib/modules/{krel} {CHROOT}/lib/modules/{krel}')
         run(f'sudo rm -f {CHROOT}/lib/modules/{krel}/build {CHROOT}/lib/modules/{krel}/source')

@@ -20,8 +20,8 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Cache prebuilt Linux 7.4 kernel artifacts
-        uses: actions/cache@v4
+      - name: Restore prebuilt Linux 7.4 kernel cache
+        uses: actions/cache/restore@v4
         with:
           path: /tmp/cb_kernel_cache
           key: kernel-7.4-cuarzo-v1
@@ -53,6 +53,13 @@ jobs:
           fi
           { date -u; echo "BUILD & QEMU STAGE SUCCEEDED"; tail -n 50 build.log; } > status.txt
           gh release upload v0.1.0 --clobber status.txt
+
+      - name: Save prebuilt Linux 7.4 kernel cache even if later stages fail
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/cb_kernel_cache
+          key: kernel-7.4-cuarzo-v1
 
       - name: Publish ISO, screenshots and audit reports to Release
         if: success()
