@@ -77,6 +77,7 @@ typedef struct {
 } Cfg;
 
 static volatile sig_atomic_t g_stop = 0;
+static unsigned long long g_prio_err = 0; /* counts kernel EPERM/EACCES rejections of sched calls */
 static void on_signal(int sig) { (void)sig; g_stop = 1; }
 
 static void trim_inplace(char *s) {
@@ -284,8 +285,8 @@ static void set_io_prio(pid_t pid, int cls, int data) {
 static void set_policy(pid_t pid, int policy, int nice_val) {
     struct sched_param sp;
     memset(&sp, 0, sizeof(sp));
-    (void)sched_setscheduler(pid, policy, &sp);
-    (void)setpriority(PRIO_PROCESS, (int)pid, nice_val);
+    if (sched_setscheduler(pid, policy, &sp) != 0) g_prio_err++;
+    if (setpriority(PRIO_PROCESS, (int)pid, nice_val) != 0) g_prio_err++;
 }
 
 static int prev_find(const PrevEntry *prev, int np, pid_t pid, const char *comm) {
@@ -404,8 +405,8 @@ static int run_pass(Cfg *c, PrevEntry *prev, int *pnp, int apply) {
         *pnp = np_next;
     }
 
-    printf("QOS_STAT policy=auto-priority ui=%d fg=%d bg_batch=%d bg_idle=%d psi_cpu=%.1f psi_mem=%.1f psi_io=%.1f\n",
-           cnt_ui, cnt_fg, cnt_bgb, cnt_bgi, cpu_psi, mem_psi, io_psi);
+    printf("QOS_STAT policy=auto-priority ui=%d fg=%d bg_batch=%d bg_idle=%d psi_cpu=%.1f psi_mem=%.1f psi_io=%.1f prio_err=%llu\n",
+           cnt_ui, cnt_fg, cnt_bgb, cnt_bgi, cpu_psi, mem_psi, io_psi, g_prio_err);
     fflush(stdout);
     return n;
 }

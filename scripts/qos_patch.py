@@ -26,7 +26,7 @@ rep("""    if cached:
 
 # 3. Enable QoS kernel configs & assert them
 rep("  -e ZRAM -e ZSMALLOC''')",
-    "  -e ZRAM -e ZSMALLOC -e PREEMPT \\\n  -e MEMCG -e PSI -e CFS_BANDWIDTH''')")
+    "  -e ZRAM -e ZSMALLOC -d PREEMPT_NONE -d PREEMPT_VOLUNTARY -d PREEMPT_LAZY -e PREEMPT \\\n  -e MEMCG -e PSI -e CFS_BANDWIDTH''')")
 rep("""                     'CONFIG_USER_NS=y', 'CONFIG_FUSE_FS=y', 'CONFIG_ZRAM=y'):""",
     """                     'CONFIG_USER_NS=y', 'CONFIG_FUSE_FS=y', 'CONFIG_ZRAM=y',
                      'CONFIG_MEMCG=y', 'CONFIG_PSI=y', 'CONFIG_CFS_BANDWIDTH=y',
@@ -158,6 +158,7 @@ r'''  echo "--- Cuarzo Automatic QoS kernel & config checks ---"
   grep -E "^(mode|ui_cpus|bg_cpus)=" /etc/cuarzo-qos/qos.conf && echo "FAIL: mode/pinning keys present" || echo "qos.conf has no mode or cpu-pinning entries (PASS)"
   echo "--- Cuarzo QoS daemon & unit test ---"
   systemctl is-active cuarzo-qosd.service
+  journalctl -u cuarzo-qosd.service -n 5 --no-pager 2>/dev/null || true
   /usr/local/sbin/cuarzo-qosd --selftest
   /usr/local/bin/cuarzo-qos-status | head -n 8
   echo "--- QoS live scheduling & NO-PINNING verification ---"
@@ -192,7 +193,7 @@ print("build_all.py patched & py_compile OK")
 # Verify pristine C source hash matches locally unit-tested source (newline-normalized)
 c_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cuarzo-qosd.c')
 c_sha = hashlib.sha256(open(c_path, 'rb').read().rstrip(b'\n') + b'\n').hexdigest()
-assert c_sha == "f28f107e83b4a8110d23a67122852fb4c15c61ad6a99acaf3d184726aa7f4ffa", f"cuarzo-qosd.c sha mismatch: {c_sha}"
+assert c_sha == "33090866b201fb06dda03a1511692701a4002f14f66376d5f497e24d8a26a781", f"cuarzo-qosd.c sha mismatch: {c_sha}"
 c_src_txt = open(c_path, "r").read()
 assert "sched_setaffinity" not in c_src_txt, "CPU pinning syscall found in daemon C source!"
 assert "ui-core" not in c_src_txt and "parse_cpu_list" not in c_src_txt, "Removed mode/cpu-list code still present!"
