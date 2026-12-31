@@ -195,7 +195,7 @@ try:
         allowlist = [
             'systemd-sysv','libpam-systemd','udev','dbus','dbus-user-session','kmod','initramfs-tools',
             'locales','console-setup','keyboard-configuration','sudo','ca-certificates','rsync','pciutils','usbutils',
-            'grub-common','grub-pc-bin','grub-pc','grub-efi','grub-efi-amd64-bin','efibootmgr','os-prober',
+            'grub-common','grub-pc-bin','grub-efi','grub-efi-amd64-bin','efibootmgr','os-prober',
             'network-manager','firmware-iwlwifi','firmware-misc-nonfree','intel-microcode',
             'cuarzo-desktop','libgl1-mesa-dri','libegl-mesa0','libgbm1','libdrm2','mesa-vulkan-drivers','qt6-wayland','xwayland',
             'pipewire-bin','wireplumber','pipewire-pulse','rtkit','pulseaudio-utils','sound-theme-freedesktop',
