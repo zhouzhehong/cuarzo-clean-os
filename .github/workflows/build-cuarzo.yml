@@ -6,6 +6,10 @@ on:
       - main
   workflow_dispatch:
 
+concurrency:
+  group: cuarzo-build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -35,9 +39,20 @@ jobs:
           echo "Build started at $(date -u)" > status.txt
           gh release upload v0.1.0 --clobber status.txt
 
-      - name: Apply verified QoS build patch
+      - name: Apply verified QoS and GPU build patches
         run: |
-          python3 scripts/qos_patch.py
+          set -euo pipefail
+          python3 scripts/qos_patch.py 2>&1 | tee patch.log
+          python3 scripts/gpu_patch.py 2>&1 | tee -a patch.log
+
+      - name: Upload patch failure log if patching failed
+        if: failure()
+        run: |
+          if [ -f patch.log ] && ! grep -q "gpu_patch.py: cuarzo-gpu-check sh -n OK" patch.log; then
+            cp patch.log build-failure-log.txt || true
+            echo "PATCH STEP FAILED - see build-failure-log.txt" > status.txt
+            gh release upload v0.1.0 --clobber build-failure-log.txt status.txt || true
+          fi
 
       - name: Build kernel + rootfs + ISO + QEMU boot test
         timeout-minutes: 105

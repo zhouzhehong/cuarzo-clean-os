@@ -191,7 +191,7 @@ print("build_all.py patched & py_compile OK")
 # Verify pristine C source hash matches locally unit-tested source (newline-normalized)
 c_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cuarzo-qosd.c')
 c_sha = hashlib.sha256(open(c_path, 'rb').read().rstrip(b'\n') + b'\n').hexdigest()
-assert c_sha == "831ecc6ec55256eaabcf1688d2c2ce1df302a187d40db4adc06817f956b88272", f"cuarzo-qosd.c sha mismatch: {c_sha}"
+assert c_sha == "f8609166d1ae0ed4cb542a2d3d1014ae77271bb5af430b445e1f2107c3fdd744", f"cuarzo-qosd.c sha mismatch: {c_sha}"
 
 # Shell syntax self-check (sh -n) on all embedded shell scripts after patching
 import subprocess
