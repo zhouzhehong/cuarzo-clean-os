@@ -103,8 +103,8 @@ try:
         log('KERNEL CACHE HIT - reusing prebuilt kernel artifacts!')
         run('sudo chmod -R u+rwX /tmp/cb_kernel_cache')
         krel = open(f'{kcache}/krel.txt').read().strip()
-        run(f'sudo rm -rf {modstage}')
-        run(f'sudo tar --zstd -xf {kcache}/modules.tar.zst -C /tmp')
+        run(f'sudo rm -rf {modstage} && sudo mkdir -p {modstage}')
+        run(f'sudo tar --zstd -xf {kcache}/modules.tar.zst -C {modstage}')
         run(f'sudo cp {kcache}/bzImage /tmp/bzImage_cached')
         run(f'sudo cp {kcache}/kernel-config /tmp/kernel_config_cached')
         open(KREL_FILE, 'w').write(krel)
@@ -272,7 +272,7 @@ try:
     run(f'sudo chown root:root {CHROOT}/etc/sudoers.d/liveuser')
     crun('id greeter >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -d /run/greeter greeter')
     os.makedirs(f'{CHROOT}/var/cache/greetd', exist_ok=True)
-    run(f'sudo chown -R greeter:greeter {CHROOT}/var/cache/greetd || true', check=False)
+    crun('chown -R greeter:greeter /var/cache/greetd || true', check=False)
 
     write_chroot('/etc/pam.d/greetd', '''#%PAM-1.0
 auth       required     pam_securetty.so
@@ -393,7 +393,7 @@ Terminal=false
 Categories=System;Settings;
 StartupNotify=true
 ''', mode='0755')
-    run(f'sudo chown -R liveuser:liveuser {CHROOT}/home/liveuser')
+    run(f'sudo chown -R 1000:1000 {CHROOT}/home/liveuser')
     run(f'sudo chmod 0755 {CHROOT}/home/liveuser/Desktop')
 
     crun('apt-get clean || true')
