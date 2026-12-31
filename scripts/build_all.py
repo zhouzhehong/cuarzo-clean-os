@@ -137,14 +137,17 @@ try:
   -m E1000E -m R8169 \
   -m SND_HDA_INTEL -m SND_HDA_CODEC_REALTEK -m SND_HDA_CODEC_GENERIC -m SND_HDA_CODEC_HDMI \
   -d MEDIA_SUPPORT -d KVM -d VIRTUALIZATION -d INFINIBAND -d STAGING -d CAN -d NFC \
-  -d USB_SERIAL -d INPUT_TOUCHSCREEN''')
+  -d USB_SERIAL -d INPUT_TOUCHSCREEN \
+  -e USER_NS -e FUSE_FS -e BPF_SYSCALL -e BPF_JIT -e CGROUP_BPF \
+  -e ZRAM -e ZSMALLOC''')
         run('make olddefconfig', cwd=SRC)
         cfg_lines = open(f'{SRC}/.config').read().splitlines()
         n_mod = sum(1 for l in cfg_lines if l.endswith('=m'))
         log(f'Kernel (=m) module count: {n_mod}')
         for must in ('CONFIG_EXT4_FS=y', 'CONFIG_SQUASHFS=y', 'CONFIG_OVERLAY_FS=y', 'CONFIG_USB_STORAGE=y',
                      'CONFIG_BLK_DEV_SR=y', 'CONFIG_BLK_DEV_LOOP=y', 'CONFIG_BLK_DEV_NVME=y', 'CONFIG_SATA_AHCI=y',
-                     'CONFIG_DRM_I915=m', 'CONFIG_IWLWIFI=m', 'CONFIG_IWLMVM=m'):
+                     'CONFIG_DRM_I915=m', 'CONFIG_IWLWIFI=m', 'CONFIG_IWLMVM=m',
+                     'CONFIG_USER_NS=y', 'CONFIG_FUSE_FS=y', 'CONFIG_ZRAM=y'):
             assert must in cfg_lines, f'Missing config {must}'
         assert '# CONFIG_DRM_NOUVEAU is not set' in cfg_lines
 
@@ -155,6 +158,7 @@ try:
         log(f'Kernel release string: {krel}')
         open(KREL_FILE, 'w').write(krel)
         shutil.copy2(f'{SRC}/.config', f'{OUT}/kernel-config-7.4-cuarzo')
+        # Save kernel artifacts into cache dir for subsequent runs
         run(f'sudo cp {SRC}/arch/x86/boot/bzImage {kcache}/bzImage')
         run(f'sudo cp {SRC}/.config {kcache}/kernel-config')
         run(f'sudo tar --zstd -cf {kcache}/modules.tar.zst -C {modstage} lib/modules/{krel}')
@@ -199,6 +203,7 @@ try:
             'udisks2','libglib2.0-bin','upower','gstreamer1.0-libav','gstreamer1.0-pipewire','ffmpegthumbnailer',
             'fonts-noto-cjk','fonts-noto-color-emoji','fcitx5','fcitx5-chinese-addons',
             'live-boot','live-boot-initramfs-tools','live-config','live-config-systemd',
+            'fuse3','systemd-zram-generator',
             'calamares','calamares-settings-debian','greetd','tuigreet',
             'foot','mousepad','xfce4-taskmanager','btop'
         ]
@@ -215,6 +220,7 @@ try:
                 time.sleep(5)
         assert installed_ok, 'apt-get install failed after 5 attempts'
 
+        # Force key drivers into initramfs so display/Wi-Fi/sound/USB work on real hardware
         write_chroot('/etc/initramfs-tools/modules',
                      'i915\niwlwifi\niwlmvm\nvirtio_gpu\nsnd_hda_intel\nsnd_hda_codec_realtek\nsnd_hda_codec_hdmi\n')
 
@@ -242,7 +248,7 @@ try:
     # ---------------- Audit & system configuration ----------------
     log('=== Stage 4: Strict purity audit + system config ===')
     mount_chroot()
-    pkgs_out = crun('dpkg-query -W -f=\'${Package}\\t${Architecture}\\t${Version}\\n\'')
+    pkgs_out = crun('dpkg-query -W -f=\'${Package}\t${Architecture}\t${Version}\n\'')
     plist = [l.split('\t') for l in pkgs_out.splitlines() if '\t' in l]
     names = {p[0] for p in plist}
     arches = {p[1] for p in plist}
@@ -287,6 +293,7 @@ session    optional     pam_systemd.so
 ''')
 
     greetd_bin = '/usr/sbin/greetd' if os.path.exists(f'{CHROOT}/usr/sbin/greetd') else '/usr/bin/greetd'
+    # Auto-detect Cuarzo session command
     session_cmd = '/usr/bin/cuarzo-session'
     if not os.path.exists(f'{CHROOT}{session_cmd}'):
         cand = [x for x in ['cuarzo-session', 'startcuarzo', 'cuarzo'] if os.path.exists(f'{CHROOT}/usr/bin/{x}')]
@@ -305,6 +312,7 @@ session    optional     pam_systemd.so
     bins = sorted(x for x in os.listdir(f'{CHROOT}/usr/bin') if any(k in x.lower() for k in ('cuarzo', 'shelf', 'firmament', 'crystals', 'desk')))
     log('Cuarzo-related bins in /usr/bin: ' + ', '.join(bins))
     real_bin = session_cmd
+    # Wrapper defaults GAPI to GL when render node exists, else RS (pure CPU raster)
     write_chroot('/usr/local/bin/cuarzo-session', f'''#!/bin/sh
 export XDG_RUNTIME_DIR="${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}"
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
@@ -408,21 +416,87 @@ WantedBy=multi-user.target
               for x in open(gdef_p).read().splitlines()]
         write_chroot('/etc/default/grub', '\n'.join(gl) + '\n')
 
+    # Clean any live-config / stale getty autologin drop-ins (prevents getpwnam(user) restart loop)
+    run(f'sudo rm -rf {CHROOT}/etc/systemd/system/getty@*.service.d '
+        f'{CHROOT}/etc/systemd/system/serial-getty@*.service.d '
+        f'{CHROOT}/run/systemd/system/getty@*.service.d', check=False)
+
+    # ZRAM compressed RAM swap config (for 4GB real hardware OOM protection)
+    write_chroot('/etc/systemd/zram-generator.conf', '''[zram0]
+zram-size = min(ram / 2, 2048)
+compression-algorithm = lz4
+swap-priority = 100
+''')
+    write_chroot('/etc/sysctl.d/99-cuarzo-zram.conf', 'vm.swappiness = 180\nvm.page-cluster = 0\n')
+
+    write_chroot('/usr/local/libexec/cuarzo-memprobe.sh', r'''#!/bin/sh
+sleep 50
+{
+  echo "=== CUARZO_MEM_REPORT_BEGIN ==="
+  date -u
+  free -m
+  echo "--- swaps (zram) ---"
+  cat /proc/swaps
+  echo "--- top 25 RSS (MB) ---"
+  ps -eo rss,comm --sort=-rss | head -n 26 | awk 'NR==1{print; next}{printf "%.1f MB  %s\n", $1/1024, $2}'
+  echo "--- Cuarzo family RSS total ---"
+  ps -eo rss,comm | awk '/cz-|crystals/ {s+=$1} END {printf "Cuarzo cz-* RSS sum: %.1f MB\n", s/1024}'
+  echo "--- failed system units ---"
+  systemctl --failed --no-pager
+  echo "--- failed user units ---"
+  sudo -u liveuser XDG_RUNTIME_DIR=/run/user/1000 systemctl --user --no-pager --failed
+  echo "--- key services ---"
+  systemctl is-active upower.service NetworkManager.service xdg-desktop-portal.service
+  pgrep -a crystals
+  ls -la /dev/dri
+  echo "=== CUARZO_MEM_REPORT_END ==="
+} > /dev/ttyS0 2>&1
+
+# Launch real Cuarzo / desktop apps on the Wayland compositor to verify client windows
+VOY="$(command -v cz-voyager || command -v voyager || true)"
+if [ -n "$VOY" ]; then
+  sudo -u liveuser env XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=louvre QT_QPA_PLATFORM=wayland \
+    setsid "$VOY" </dev/null >/tmp/voyager-win.log 2>&1 &
+  echo "Launched file manager: $VOY" > /dev/ttyS0
+else
+  echo "File manager binary not found!" > /dev/ttyS0
+fi
+sleep 8
+sudo -u liveuser env XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=louvre \
+  setsid /usr/bin/foot /usr/bin/btop </dev/null >/tmp/foot-win.log 2>&1 &
+echo "Launched terminal window with btop" > /dev/ttyS0
+sleep 20
+{
+  echo "=== APP_WINDOW_LOGS_BEGIN ==="
+  echo "--- voyager log ---"
+  tail -n 15 /tmp/voyager-win.log 2>/dev/null || true
+  echo "--- foot log ---"
+  tail -n 15 /tmp/foot-win.log 2>/dev/null || true
+  echo "--- window procs ---"
+  pgrep -a foot
+  pgrep -a btop
+  pgrep -a voyager
+  echo "=== APP_WINDOW_LOGS_END ==="
+} > /dev/ttyS0 2>&1
+''', mode='0755')
+
     write_chroot('/etc/systemd/system/cuarzo-memprobe.service', '''[Unit]
 Description=Cuarzo Live memory usage probe (diagnostic)
-After=graphical.target
+ConditionPathExists=/run/live/medium
+After=basic.target
 
 [Service]
-Type=oneshot
-TimeoutStartSec=180
-ExecStart=/bin/sh -c 'sleep 35; systemctl disable cuarzo-memprobe.service >/dev/null 2>&1 || true; { echo "=== CUARZO_MEM_REPORT_BEGIN ==="; free -m; ps -eo rss,comm --sort=-rss | head -n 20; echo "--- failed units ---"; systemctl --failed --no-pager || true; echo "--- compositor/greetd procs ---"; pgrep -a crystals || true; pgrep -a greetd || true; ls -la /dev/dri || true; echo "--- user systemctl ---"; sudo -u liveuser XDG_RUNTIME_DIR=/run/user/1000 systemctl --user --no-pager --failed 2>&1 || true; echo "=== CUARZO_MEM_REPORT_END ==="; } > /dev/console 2>&1'
+Type=simple
+KillMode=process
+ExecStart=/usr/local/libexec/cuarzo-memprobe.sh
 
 [Install]
 WantedBy=multi-user.target
 ''')
     mlk = f'{CHROOT}/etc/systemd/system/multi-user.target.wants/cuarzo-memprobe.service'
-    if not os.path.lexists(mlk):
-        os.symlink('../cuarzo-memprobe.service', mlk)
+    run(f'sudo mkdir -p {os.path.dirname(mlk)}')
+    if os.path.lexists(mlk): os.remove(mlk)
+    run(f'sudo ln -s ../cuarzo-memprobe.service {mlk}')
 
     sp = f'{CHROOT}/etc/calamares/settings.conf'
     if os.path.exists(sp):
@@ -510,12 +584,12 @@ fi
 if terminal_output gfxterm; then true; else terminal_output console; fi
 
 menuentry "Cuarzo Clean OS - Live Try Desktop" {
-    linux /live/vmlinuz boot=live components locales=zh_CN.UTF-8 keyboard-layouts=us console=tty0 console=ttyS0
+    linux /live/vmlinuz boot=live components username=liveuser noautologin locales=zh_CN.UTF-8 keyboard-layouts=us console=tty0 console=ttyS0
     initrd /live/initrd.img
 }
 
 menuentry "Cuarzo Clean OS - Safe Graphics (nomodeset)" {
-    linux /live/vmlinuz boot=live components nomodeset locales=zh_CN.UTF-8 keyboard-layouts=us console=tty0 console=ttyS0
+    linux /live/vmlinuz boot=live components username=liveuser noautologin nomodeset locales=zh_CN.UTF-8 keyboard-layouts=us console=tty0 console=ttyS0
     initrd /live/initrd.img
 }
 '''
@@ -630,7 +704,7 @@ menuentry "Cuarzo Clean OS - Safe Graphics (nomodeset)" {
     except Exception:
         pass
     stxt = open(serial_log, errors='ignore').read()
-    open(f'{OUT}/qemu_serial_tail.txt', 'w').write(stxt[-80000:])
+    open(f'{OUT}/qemu_serial_tail.txt', 'w').write(stxt[-200000:])
     log('All stages complete! ISO and screenshots ready.')
 except Exception as e:
     import traceback
