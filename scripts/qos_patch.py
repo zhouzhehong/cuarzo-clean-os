@@ -180,8 +180,7 @@ r'''  echo "--- Cuarzo QoS kernel features ---"
   for cpid in $(pgrep -x cz-crystals); do echo -n "cz-crystals oom_score_adj="; cat /proc/$cpid/oom_score_adj; done
   echo "=== CUARZO_MEM_REPORT_END ==="''')
 
-rep("    fa.write(f'\\nISO size: {iso_sz} bytes",
-    "    fa.write('\\nCuarzo QoS Engine: enabled (4-tier QoS, PSI adaptive, cgroup v2, preempt=full, default mode elastic)\\n')\n    fa.write(f'\\nISO size: {iso_sz} bytes")
+# Audit summary lines are written together by gpu_patch.py inside the FINAL_AUDIT with-block.
 
 open(p, 'w').write(s)
 py_compile.compile(p, doraise=True)

@@ -48,7 +48,7 @@ jobs:
       - name: Upload patch failure log if patching failed
         if: failure()
         run: |
-          if [ -f patch.log ] && ! grep -q "gpu_patch.py: cuarzo-gpu-check sh -n OK" patch.log; then
+          if [ -f patch.log ] && ! grep -q "FINAL_AUDIT with-block execution test PASSED" patch.log; then
             cp patch.log build-failure-log.txt || true
             echo "PATCH STEP FAILED - see build-failure-log.txt" > status.txt
             gh release upload v0.1.0 --clobber build-failure-log.txt status.txt || true

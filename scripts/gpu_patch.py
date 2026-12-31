@@ -169,9 +169,9 @@ rep('''  echo "=== CUARZO_MEM_REPORT_END ==="''',
   grep -E "CZ_REAM_GAPI|CZ_REAM_VK_ALLOW_CPU" /usr/local/bin/cuarzo-session
   echo "=== CUARZO_MEM_REPORT_END ==="''')
 
-# 5. Audit line
-rep("    fa.write(f'\\nISO size: {iso_sz} bytes",
-    "    fa.write('\\nGPU Rendering Policy: hardware GPU first (CZ_REAM_GAPI=GL on real DRM GPU, CZ_REAM_VK_ALLOW_CPU=0, LIBGL_ALWAYS_SOFTWARE=0, CZ_SRM_BUFFERING=3, Direct Scanout on, HW cursor on, Intel VAAPI iHD; RS only in non-hardware VM)\\n')\n    fa.write(f'\\nISO size: {iso_sz} bytes")
+# 5. Audit lines (anchor full line including leading newline and exact 8-space body indent)
+rep("\n    with open(f'{OUT}/FINAL_AUDIT.txt', 'a') as fa:\n        fa.write(f'\\nISO size:",
+    "\n    with open(f'{OUT}/FINAL_AUDIT.txt', 'a') as fa:\n        fa.write('\\nCuarzo QoS Engine: enabled (4-tier QoS, PSI adaptive, cgroup v2, preempt=full, default mode elastic)\\n')\n        fa.write('\\nGPU Rendering Policy: hardware GPU first (CZ_REAM_GAPI=GL on real DRM GPU, CZ_REAM_VK_ALLOW_CPU=0, LIBGL_ALWAYS_SOFTWARE=0, CZ_SRM_BUFFERING=3, Direct Scanout on, HW cursor on, Intel VAAPI iHD; RS only in non-hardware VM)\\n')\n        fa.write(f'\\nISO size:")
 
 open(p, 'w').write(s)
 py_compile.compile(p, doraise=True)
@@ -220,3 +220,16 @@ assert m3 is not None
 r3 = subprocess.run(['sh', '-n'], input=m3.group(1).encode(), capture_output=True)
 assert r3.returncode == 0, f"cuarzo-gpu-check sh -n failed: {r3.stderr.decode()}"
 print("gpu_patch.py: cuarzo-gpu-check sh -n OK")
+
+# Execute the patched FINAL_AUDIT with-block against a real temp file to prove file handle & writes work
+import textwrap, hashlib
+fa_m = re.search(r"    with open\(f'\{OUT\}/FINAL_AUDIT\.txt', 'a'\) as fa:\n(?:        [^\n]*\n)+", s)
+assert fa_m is not None, "FINAL_AUDIT with-block not found"
+with tempfile.TemporaryDirectory() as td:
+    ns = {'OUT': td, 'iso_sz': 123456, 'h': hashlib.sha256()}
+    exec(textwrap.dedent(fa_m.group(0)), ns)
+    content = open(os.path.join(td, 'FINAL_AUDIT.txt')).read()
+    assert 'Cuarzo QoS Engine: enabled' in content, content
+    assert 'GPU Rendering Policy: hardware GPU first' in content, content
+    assert 'ISO size: 123456 bytes' in content, content
+print("gpu_patch.py: FINAL_AUDIT with-block execution test PASSED")
