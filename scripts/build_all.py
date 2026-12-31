@@ -193,7 +193,7 @@ try:
             'locales','console-setup','keyboard-configuration','sudo','ca-certificates','rsync','pciutils','usbutils',
             'grub-common','grub-pc-bin','grub-pc','grub-efi-amd64-bin','efibootmgr','os-prober',
             'network-manager','firmware-iwlwifi','firmware-misc-nonfree','intel-microcode',
-            'cuarzo-desktop','libgl1-mesa-dri','libegl-mesa0','libgbm1','libdrm2','qt6-wayland','xwayland',
+            'cuarzo-desktop','libgl1-mesa-dri','libegl-mesa0','libgbm1','libdrm2','mesa-vulkan-drivers','qt6-wayland','xwayland',
             'pipewire-bin','wireplumber','pipewire-pulse','rtkit','pulseaudio-utils','sound-theme-freedesktop',
             'gsettings-desktop-schemas','xdg-desktop-portal','xdg-desktop-portal-cz','xdg-desktop-portal-gtk','xdg-utils',
             'udisks2','libglib2.0-bin','upower','gstreamer1.0-libav','gstreamer1.0-pipewire','ffmpegthumbnailer',
@@ -301,10 +301,22 @@ session    optional     pam_systemd.so
                             if ln.startswith('Exec='):
                                 session_cmd = ln[5:].strip()
                                 break
-    log(f'Selected Cuarzo session command: {session_cmd}')
+    log(f'Real Cuarzo session command: {session_cmd}')
     bins = sorted(x for x in os.listdir(f'{CHROOT}/usr/bin') if any(k in x.lower() for k in ('cuarzo', 'shelf', 'firmament', 'crystals', 'desk')))
     log('Cuarzo-related bins in /usr/bin: ' + ', '.join(bins))
-    log(f'/usr/bin/cuarzo-session exists: {os.path.exists(f"{CHROOT}/usr/bin/cuarzo-session")}')
+    real_bin = session_cmd
+    write_chroot('/usr/local/bin/cuarzo-session', f'''#!/bin/sh
+export XDG_RUNTIME_DIR="${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}"
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+export CZ_REAM_GAPI="${{CZ_REAM_GAPI:-GL}}"
+export CZ_REAM_VK_ALLOW_CPU="${{CZ_REAM_VK_ALLOW_CPU:-1}}"
+export XDG_SESSION_TYPE=wayland
+export QT_QPA_PLATFORM="${{QT_QPA_PLATFORM:-wayland;xcb}}"
+echo "<3>Cuarzo wrapper launching {real_bin} with CZ_REAM_GAPI=$CZ_REAM_GAPI" > /dev/kmsg 2>/dev/null || true
+exec {real_bin} "$@"
+''', mode='0755')
+    session_cmd = '/usr/local/bin/cuarzo-session'
 
     write_chroot('/etc/greetd/config.toml', f'''[terminal]
 vt = 7
@@ -386,7 +398,8 @@ After=graphical.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'sleep 40; { echo "CUARZO_MEM_REPORT_BEGIN"; free -m; ps -eo rss,comm --sort=-rss | head -n 18; echo "CUARZO_MEM_REPORT_END"; } > /dev/kmsg'
+TimeoutStartSec=180
+ExecStart=/bin/sh -c 'sleep 45; { echo "=== CUARZO_MEM_REPORT_BEGIN ==="; free -m; ps -eo rss,comm --sort=-rss | head -n 18; echo "--- failed units ---"; systemctl --failed --no-pager || true; echo "--- compositor/greetd procs ---"; pgrep -a crystals || true; pgrep -a greetd || true; echo "--- drm/gpu/fault dmesg ---"; dmesg | grep -i -E "drm|dri|segfault|cuarzo|wrapper|kay|ream|louvre" | tail -n 40 || true; echo "=== CUARZO_MEM_REPORT_END ==="; } > /dev/console 2>&1'
 
 [Install]
 WantedBy=multi-user.target
