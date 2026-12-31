@@ -171,7 +171,7 @@ rep('''  echo "=== CUARZO_MEM_REPORT_END ==="''',
 
 # 5. Audit lines (anchor full line including leading newline and exact 8-space body indent)
 rep("\n    with open(f'{OUT}/FINAL_AUDIT.txt', 'a') as fa:\n        fa.write(f'\\nISO size:",
-    "\n    with open(f'{OUT}/FINAL_AUDIT.txt', 'a') as fa:\n        fa.write('\\nCuarzo QoS Engine: enabled (4-tier QoS, PSI adaptive, cgroup v2, preempt=full, default mode elastic)\\n')\n        fa.write('\\nGPU Rendering Policy: hardware GPU first (CZ_REAM_GAPI=GL on real DRM GPU, CZ_REAM_VK_ALLOW_CPU=0, LIBGL_ALWAYS_SOFTWARE=0, CZ_SRM_BUFFERING=3, Direct Scanout on, HW cursor on, Intel VAAPI iHD; RS only in non-hardware VM)\\n')\n        fa.write(f'\\nISO size:")
+    "\n    with open(f'{OUT}/FINAL_AUDIT.txt', 'a') as fa:\n        fa.write('\\nCuarzo QoS Engine: enabled (automatic 4-tier priority QoS, NO CPU pinning, NO mode switch, PSI adaptive, cgroup v2, CONFIG_PREEMPT=y full preemption)\\n')\n        fa.write('\\nGPU Rendering Policy: hardware GPU first (CZ_REAM_GAPI=GL on real DRM GPU, CZ_REAM_VK_ALLOW_CPU=0, LIBGL_ALWAYS_SOFTWARE=0, CZ_SRM_BUFFERING=3, Direct Scanout on, HW cursor on, Intel VAAPI iHD; RS only in non-hardware VM)\\n')\n        fa.write(f'\\nISO size:")
 
 open(p, 'w').write(s)
 py_compile.compile(p, doraise=True)
@@ -232,4 +232,6 @@ with tempfile.TemporaryDirectory() as td:
     assert 'Cuarzo QoS Engine: enabled' in content, content
     assert 'GPU Rendering Policy: hardware GPU first' in content, content
     assert 'ISO size: 123456 bytes' in content, content
+assert "write_chroot('/usr/local/bin/cuarzo-qos-mode'" not in s, "legacy mode switch script still generated"
+assert "mode=elastic" not in s and "ui-core" not in s, "mode config still present in build_all.py"
 print("gpu_patch.py: FINAL_AUDIT with-block execution test PASSED")

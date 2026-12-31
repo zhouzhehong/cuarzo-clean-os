@@ -13,8 +13,9 @@
  *                       (pure batch indexing / trim jobs: runs only when foreground idle)
  *
  * PSI pressure (proc pressure interface) adaptively escalates background throttling.
- * Two modes: "elastic" (default Apple-style priority/weight QoS) and "ui-core"
- * (pins UI to ui_cpus and background jobs to bg_cpus).
+ * Pure automatic priority scheduling ONLY:
+ *   - NO CPU core pinning: all CPU affinity masks are left untouched (kernel picks cores freely).
+ *   - NO modes and NO manual mode switches (always automatic from boot to shutdown).
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -71,9 +72,6 @@ typedef struct {
     NameList fg;
     NameList bg_idle;
     NameList bg_batch;
-    char mode[32];       /* "elastic" or "ui-core" */
-    char ui_cpus[128];   /* e.g. "0,2" */
-    char bg_cpus[128];   /* e.g. "1,3" */
     double cpu_psi_thresh;
     double mem_psi_thresh;
 } Cfg;
@@ -146,9 +144,6 @@ static void load_list_file(const char *path, NameList *out) {
 
 static void cfg_defaults(Cfg *c) {
     memset(c, 0, sizeof(*c));
-    snprintf(c->mode, sizeof(c->mode), "elastic");
-    snprintf(c->ui_cpus, sizeof(c->ui_cpus), "0,2");
-    snprintf(c->bg_cpus, sizeof(c->bg_cpus), "1,3");
     c->cpu_psi_thresh = 25.0;
     c->mem_psi_thresh = 3.0;
     add_csv_defaults(&c->ui, "cz-crystals cz-shelf cz-firmament cz-desk cz-launchpad cz-gazette pipewire wireplumber pipewire-pulse");
@@ -176,14 +171,7 @@ static void cfg_load(Cfg *c) {
         char *k = line, *v = eq + 1;
         trim_inplace(k);
         trim_inplace(v);
-        if (strcmp(k, "mode") == 0) {
-            if (strcmp(v, "elastic") == 0 || strcmp(v, "ui-core") == 0)
-                snprintf(c->mode, sizeof(c->mode), "%s", v);
-        } else if (strcmp(k, "ui_cpus") == 0 && v[0]) {
-            snprintf(c->ui_cpus, sizeof(c->ui_cpus), "%s", v);
-        } else if (strcmp(k, "bg_cpus") == 0 && v[0]) {
-            snprintf(c->bg_cpus, sizeof(c->bg_cpus), "%s", v);
-        } else if (strcmp(k, "cpu_psi_threshold") == 0) {
+        if (strcmp(k, "cpu_psi_threshold") == 0) {
             double d = atof(v);
             if (d > 0.0 && d < 100.0) c->cpu_psi_thresh = d;
         } else if (strcmp(k, "mem_psi_threshold") == 0) {
@@ -192,26 +180,6 @@ static void cfg_load(Cfg *c) {
         }
     }
     fclose(f);
-}
-
-static int parse_cpu_list(const char *s, cpu_set_t *set) {
-    if (!s || !set) return 0;
-    CPU_ZERO(set);
-    int count = 0;
-    char tmp[128];
-    snprintf(tmp, sizeof(tmp), "%s", s);
-    char *save = NULL;
-    char *tok = strtok_r(tmp, " ,", &save);
-    while (tok) {
-        char *end = NULL;
-        long v = strtol(tok, &end, 10);
-        if (end && *end == '\0' && v >= 0 && v < CPU_SETSIZE) {
-            CPU_SET((int)v, set);
-            count++;
-        }
-        tok = strtok_r(NULL, " ,", &save);
-    }
-    return count;
 }
 
 static int scan_procs(Proc *procs, int maxp) {
@@ -327,19 +295,13 @@ static int prev_find(const PrevEntry *prev, int np, pid_t pid, const char *comm)
     return -1; /* -1 means we did not previously manage this process */
 }
 
-static void restore_default(pid_t pid, int do_affinity, int ncpu) {
+static void restore_default(pid_t pid) {
     set_policy(pid, SCHED_OTHER, 0);
     set_io_prio(pid, IOPRIO_CLASS_NONE, 0);
     write_oom_adj(pid, 0);
-    if (do_affinity && ncpu > 0) {
-        cpu_set_t all;
-        CPU_ZERO(&all);
-        for (int c = 0; c < ncpu && c < CPU_SETSIZE; c++) CPU_SET(c, &all);
-        (void)sched_setaffinity(pid, sizeof(all), &all);
-    }
 }
 
-static int run_pass(Cfg *c, PrevEntry *prev, int *pnp, int apply, int mode_changed) {
+static int run_pass(Cfg *c, PrevEntry *prev, int *pnp, int apply) {
     static Proc procs[MAX_PROCS];
     static PrevEntry next_prev[MAX_PROCS];
     int n = scan_procs(procs, MAX_PROCS);
@@ -364,15 +326,6 @@ static int run_pass(Cfg *c, PrevEntry *prev, int *pnp, int apply, int mode_chang
 
     int psi_cpu_high = (cpu_psi >= c->cpu_psi_thresh) ? 1 : 0;
     int psi_mem_high = (mem_psi >= c->mem_psi_thresh) ? 1 : 0;
-    int ui_core_mode = (strcmp(c->mode, "ui-core") == 0) ? 1 : 0;
-    int ncpu = (int)sysconf(_SC_NPROCESSORS_CONF);
-    if (ncpu <= 0) ncpu = 4;
-
-    cpu_set_t ui_set, bg_set, all_set;
-    CPU_ZERO(&ui_set); CPU_ZERO(&bg_set); CPU_ZERO(&all_set);
-    int have_ui_set = (parse_cpu_list(c->ui_cpus, &ui_set) > 0);
-    int have_bg_set = (parse_cpu_list(c->bg_cpus, &bg_set) > 0);
-    for (int cidx = 0; cidx < ncpu && cidx < CPU_SETSIZE; cidx++) CPU_SET(cidx, &all_set);
 
     pid_t self = getpid();
 
@@ -382,7 +335,7 @@ static int run_pass(Cfg *c, PrevEntry *prev, int *pnp, int apply, int mode_chang
                 if (procs[j].pid == prev[k].pid && strcmp(procs[j].comm, prev[k].comm) == 0) {
                     int anc = has_terminal_ancestor(j, procs, n);
                     int tier_now = classify_proc(&procs[j], anc, c);
-                    if (tier_now == TIER_OTHER) restore_default(procs[j].pid, ui_core_mode, ncpu);
+                    if (tier_now == TIER_OTHER) restore_default(procs[j].pid);
                     break;
                 }
             }
@@ -409,21 +362,13 @@ static int run_pass(Cfg *c, PrevEntry *prev, int *pnp, int apply, int mode_chang
                 set_io_prio(pid, IOPRIO_CLASS_BE, 0);
                 write_oom_adj(pid, -700);
             }
-            if (apply) {
-                if (mode_changed) (void)sched_setaffinity(pid, sizeof(all_set), &all_set);
-                if (ui_core_mode && have_ui_set) {
-                    (void)sched_setaffinity(pid, sizeof(ui_set), &ui_set);
-                }
-            }
             break;
         case TIER_INTERACTIVE:
             cnt_fg++;
             if (apply && (changed || old_tier == TIER_BG_IDLE || old_tier == TIER_BG_BATCH)) {
                 int v = (comm_matches(p->comm, "cz-voyager")) ? -200 : 0;
-                restore_default(pid, ui_core_mode || mode_changed, ncpu);
+                restore_default(pid);
                 write_oom_adj(pid, v);
-            } else if (apply && mode_changed) {
-                (void)sched_setaffinity(pid, sizeof(all_set), &all_set);
             }
             break;
         case TIER_BG_BATCH:
@@ -432,7 +377,6 @@ static int run_pass(Cfg *c, PrevEntry *prev, int *pnp, int apply, int mode_chang
                 set_policy(pid, SCHED_BATCH, psi_cpu_high ? 19 : 12);
                 set_io_prio(pid, IOPRIO_CLASS_BE, 7);
                 write_oom_adj(pid, psi_mem_high ? 400 : 200);
-                if (ui_core_mode && have_bg_set) (void)sched_setaffinity(pid, sizeof(bg_set), &bg_set);
             }
             break;
         case TIER_BG_IDLE:
@@ -441,7 +385,6 @@ static int run_pass(Cfg *c, PrevEntry *prev, int *pnp, int apply, int mode_chang
                 set_policy(pid, SCHED_IDLE, 19);
                 set_io_prio(pid, IOPRIO_CLASS_IDLE, 0);
                 write_oom_adj(pid, psi_mem_high ? 400 : 200);
-                if (ui_core_mode && have_bg_set) (void)sched_setaffinity(pid, sizeof(bg_set), &bg_set);
             }
             break;
         default:
@@ -461,8 +404,8 @@ static int run_pass(Cfg *c, PrevEntry *prev, int *pnp, int apply, int mode_chang
         *pnp = np_next;
     }
 
-    printf("QOS_STAT mode=%s ui=%d fg=%d bg_batch=%d bg_idle=%d psi_cpu=%.1f psi_mem=%.1f psi_io=%.1f\n",
-           c->mode, cnt_ui, cnt_fg, cnt_bgb, cnt_bgi, cpu_psi, mem_psi, io_psi);
+    printf("QOS_STAT policy=auto-priority ui=%d fg=%d bg_batch=%d bg_idle=%d psi_cpu=%.1f psi_mem=%.1f psi_io=%.1f\n",
+           cnt_ui, cnt_fg, cnt_bgb, cnt_bgi, cpu_psi, mem_psi, io_psi);
     fflush(stdout);
     return n;
 }
@@ -493,9 +436,9 @@ static int selftest(void) {
         if (got == cases[i].expect) pass++;
         else fprintf(stderr, "selftest fail case %d comm=%s got=%d expect=%d\n", i, p.comm, got, cases[i].expect);
     }
-    cpu_set_t s;
-    if (parse_cpu_list("0,2", &s) == 2 && CPU_ISSET(0, &s) && CPU_ISSET(2, &s) && !CPU_ISSET(1, &s)) pass++;
-    else fprintf(stderr, "selftest fail cpu list parse\n");
+    if (list_add(&c.fg, "mygame") && classify_proc(&(Proc){.pid=999, .ppid=1, .comm="mygame"}, 0, &c) == TIER_INTERACTIVE
+        && c.cpu_psi_thresh == 25.0 && c.mem_psi_thresh == 3.0) pass++;
+    else fprintf(stderr, "selftest fail custom foreground list / auto threshold test\n");
     int all = total + 1;
     if (pass == all) {
         printf("CUARZO_QOS_SELFTEST_PASS (%d/%d)\n", pass, all);
@@ -518,7 +461,7 @@ int main(int argc, char **argv) {
     int pnp = 0;
 
     if (argc > 1 && strcmp(argv[1], "--dry-run") == 0) {
-        int total = run_pass(&cfg, prev, &pnp, 0, 0);
+        int total = run_pass(&cfg, prev, &pnp, 0);
         printf("CUARZO_QOS_DRYRUN_OK scanned=%d\n", total);
         return 0;
     }
@@ -528,32 +471,20 @@ int main(int argc, char **argv) {
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
 
-    int ncpu = (int)sysconf(_SC_NPROCESSORS_CONF);
-    if (ncpu <= 0) ncpu = 4;
-
-    printf("cuarzo-qosd started, mode=%s\n", cfg.mode);
+    printf("cuarzo-qosd started, policy=auto-priority (no cpu pinning, no mode switch)\n");
     fflush(stdout);
     int loop = 0;
-    int mode_changed = 0;
     while (!g_stop) {
-        run_pass(&cfg, prev, &pnp, 1, mode_changed);
-        mode_changed = 0;
-        /* Reload config every 30s; switching mode resets prior affinity cleanly */
+        run_pass(&cfg, prev, &pnp, 1);
+        /* Hot-reload .list files and PSI thresholds every 30s; policy is always automatic */
         if (++loop % 15 == 0) {
-            Cfg fresh;
-            cfg_load(&fresh);
-            if (strcmp(fresh.mode, cfg.mode) != 0) {
-                for (int k = 0; k < pnp; k++) restore_default(prev[k].pid, 1, ncpu);
-                pnp = 0;
-                mode_changed = 1;
-            }
-            cfg = fresh;
+            cfg_load(&cfg);
         }
         for (int s = 0; s < 20 && !g_stop; s++) usleep(100000); /* 2s responsive sleep */
     }
 
     /* Restore tracked processes to defaults on clean shutdown */
-    for (int k = 0; k < pnp; k++) restore_default(prev[k].pid, 1, ncpu);
+    for (int k = 0; k < pnp; k++) restore_default(prev[k].pid);
     printf("cuarzo-qosd stopped cleanly\n");
     fflush(stdout);
     return 0;

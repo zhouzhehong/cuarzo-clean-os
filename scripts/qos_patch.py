@@ -18,18 +18,19 @@ rep("""    if cached:
         log('KERNEL CACHE HIT - reusing prebuilt kernel artifacts!')""",
 """    if cached and os.path.exists(f'{kcache}/kernel-config'):
         kcfg_cached = open(f'{kcache}/kernel-config').read().splitlines()
-        if not all(x in kcfg_cached for x in ('CONFIG_MEMCG=y', 'CONFIG_PSI=y', 'CONFIG_CFS_BANDWIDTH=y')):
-            log('Cached kernel lacks QoS configs (MEMCG/PSI/CFS_BANDWIDTH) -> treating as cache MISS')
+        if not all(x in kcfg_cached for x in ('CONFIG_MEMCG=y', 'CONFIG_PSI=y', 'CONFIG_CFS_BANDWIDTH=y', 'CONFIG_PREEMPT=y')):
+            log('Cached kernel lacks QoS configs (MEMCG/PSI/CFS_BANDWIDTH/PREEMPT) -> treating as cache MISS')
             cached = False
     if cached:
         log('KERNEL CACHE HIT - reusing prebuilt kernel artifacts!')""")
 
 # 3. Enable QoS kernel configs & assert them
 rep("  -e ZRAM -e ZSMALLOC''')",
-    "  -e ZRAM -e ZSMALLOC \\\n  -e MEMCG -e PSI -e CFS_BANDWIDTH''')")
+    "  -e ZRAM -e ZSMALLOC -e PREEMPT \\\n  -e MEMCG -e PSI -e CFS_BANDWIDTH''')")
 rep("""                     'CONFIG_USER_NS=y', 'CONFIG_FUSE_FS=y', 'CONFIG_ZRAM=y'):""",
     """                     'CONFIG_USER_NS=y', 'CONFIG_FUSE_FS=y', 'CONFIG_ZRAM=y',
-                     'CONFIG_MEMCG=y', 'CONFIG_PSI=y', 'CONFIG_CFS_BANDWIDTH=y'):""")
+                     'CONFIG_MEMCG=y', 'CONFIG_PSI=y', 'CONFIG_CFS_BANDWIDTH=y',
+                     'CONFIG_PREEMPT=y'):""")
 
 # 4. Install-time GRUB preempt=full and Live GRUB entries preempt=full
 rep("gl = ['GRUB_CMDLINE_LINUX_DEFAULT=\"quiet\"' if x.startswith('GRUB_CMDLINE_LINUX_DEFAULT=') else x",
@@ -52,12 +53,8 @@ qos_block = r"""    # ---------------- Cuarzo QoS Engine (Apple-style 4-tier QoS
     run(f'sudo cp /tmp/cuarzo-qosd-bin {CHROOT}/usr/local/sbin/cuarzo-qosd')
     run(f'sudo chmod 0755 {CHROOT}/usr/local/sbin/cuarzo-qosd')
 
-    write_chroot('/etc/cuarzo-qos/qos.conf', '''# Cuarzo QoS 配置
-# mode=elastic  : 苹果式弹性 QoS（推荐，所有核都可用，靠优先级/空闲让路调度）
-# mode=ui-core  : 单核专属桌面模式（桌面组件只跑在 ui_cpus，后台批处理只跑在 bg_cpus）
-mode=elastic
-ui_cpus=0,2
-bg_cpus=1,3
+    write_chroot('/etc/cuarzo-qos/qos.conf', '''# Cuarzo QoS 配置（纯全自动优先级调度）
+# 已彻底移除模式开关与 CPU 强制绑核：所有进程的核心分配完全由内核自动决定
 cpu_psi_threshold=25.0
 mem_psi_threshold=3.0
 ''')
@@ -98,7 +95,7 @@ packagekitd
 ''')
 
     write_chroot('/etc/systemd/system/cuarzo-qosd.service', '''[Unit]
-Description=Cuarzo QoS Interactive Scheduling Engine (Apple-style QoS)
+Description=Cuarzo Automatic Priority QoS Engine (pure automatic, no CPU pinning)
 After=basic.target
 
 [Service]
@@ -127,27 +124,23 @@ CPUWeight=20
 IOWeight=20
 ''')
 
-    write_chroot('/usr/local/bin/cuarzo-qos-mode', r'''#!/bin/sh
-SUDO=""
-if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
-case "$1" in
-  elastic|ui-core)
-    $SUDO sed -i "s/^mode=.*/mode=$1/" /etc/cuarzo-qos/qos.conf
-    $SUDO systemctl restart cuarzo-qosd.service
-    echo "Cuarzo QoS 已切换到模式：$1"
-    ;;
-  "")
-    echo "当前模式：$(grep '^mode=' /etc/cuarzo-qos/qos.conf)"
-    echo "使用方法：cuarzo-qos-mode elastic   （苹果式弹性 QoS）"
-    echo "          cuarzo-qos-mode ui-core   （核 0 专属桌面模式）"
-    echo "--- 当前主要进程调度状态（NI=nice值，CLS=调度策略，RSS=内存KB） ---"
-    ps -eo pid,ni,cls,rss,comm --sort=ni | head -n 25
-    ;;
-  *)
-    echo "未知参数：$1（可选 elastic / ui-core）"
-    exit 1
-    ;;
-esac
+    write_chroot('/usr/local/bin/cuarzo-qos-status', r'''#!/bin/sh
+echo "=== Cuarzo 全自动 QoS 调度状态 ==="
+echo "调度策略：全自动自适应优先级（无模式开关、无强制绑核，核心分配完全交给内核自动调度）"
+echo -n "内核抢占模式："
+if [ -r /sys/kernel/debug/sched/preempt ]; then
+    cat /sys/kernel/debug/sched/preempt
+else
+    echo "（debugfs 未挂载，如需查看内核抢占详情可执行 sudo mount -t debugfs debugfs /sys/kernel/debug）"
+fi
+echo -n "调度服务状态："
+systemctl is-active cuarzo-qosd.service 2>/dev/null || true
+echo "--- 调度服务自身内存占用（RSS 单位 KB） ---"
+ps -o pid,ni,cls,rss,comm -C cuarzo-qosd 2>/dev/null || true
+echo "--- 当前主要进程调度状态（NI 越小越优先；CLS：TS=普通、IDL=纯后台空闲、BT=批处理） ---"
+ps -eo pid,ni,cls,rss,comm --sort=ni | head -n 25
+echo "--- 自定义应用名单（可选，不是模式开关） ---"
+echo "改 /etc/cuarzo-qos/ 下的 ui.list、foreground.list、background_idle.list 后执行 sudo systemctl restart cuarzo-qosd 生效。"
 ''', mode='0755')
 
 """
@@ -155,16 +148,19 @@ rep("    write_chroot('/usr/local/libexec/cuarzo-memprobe.sh', r'''#!/bin/sh", q
 
 # 6. Add QoS verification into QEMU serial memory report
 rep('''  echo "=== CUARZO_MEM_REPORT_END ==="''',
-r'''  echo "--- Cuarzo QoS kernel features ---"
+r'''  echo "--- Cuarzo Automatic QoS kernel & config checks ---"
   mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null || true
   echo -n "Preempt dynamic policy: "
   cat /sys/kernel/debug/sched/preempt 2>/dev/null || echo "unavailable"
   dmesg 2>/dev/null | grep -i "preempt" | head -n 5 || true
   head -n 1 /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io 2>&1
+  if [ -e /usr/local/bin/cuarzo-qos-mode ]; then echo "FAIL: legacy cuarzo-qos-mode still exists"; else echo "Legacy mode-switch command cuarzo-qos-mode: ABSENT (PASS)"; fi
+  grep -E "^(mode|ui_cpus|bg_cpus)=" /etc/cuarzo-qos/qos.conf && echo "FAIL: mode/pinning keys present" || echo "qos.conf has no mode or cpu-pinning entries (PASS)"
   echo "--- Cuarzo QoS daemon & unit test ---"
   systemctl is-active cuarzo-qosd.service
   /usr/local/sbin/cuarzo-qosd --selftest
-  echo "--- QoS live scheduling policy verification ---"
+  /usr/local/bin/cuarzo-qos-status | head -n 8
+  echo "--- QoS live scheduling & NO-PINNING verification ---"
   cp /bin/sleep /tmp/updatedb
   /tmp/updatedb 20 &
   QTEST=$!
@@ -172,10 +168,16 @@ r'''  echo "--- Cuarzo QoS kernel features ---"
   ps -o pid,ni,cls,rss,comm -C cuarzo-qosd
   echo "Dummy background job (updatedb) policy (expect CLS IDL):"
   ps -o pid,ni,cls,rss,comm -p $QTEST
+  echo -n "Dummy updatedb Cpus_allowed_list (must be all cores e.g. 0-3): "
+  grep Cpus_allowed_list /proc/$QTEST/status
   kill -9 $QTEST 2>/dev/null || true
   rm -f /tmp/updatedb
   echo "UI compositor & UI components policy (expect NI -10):"
   ps -o pid,ni,cls,rss,comm -p $(pgrep -x cz-crystals),$(pgrep -x cz-shelf),$(pgrep -x cz-firmament) 2>/dev/null || true
+  echo "UI Cpus_allowed_list (must be all cores e.g. 0-3, never pinned to 0,2):"
+  for uname in cz-crystals cz-shelf cz-firmament; do
+    for upid in $(pgrep -x $uname); do echo -n "$uname: "; grep Cpus_allowed_list /proc/$upid/status; done
+  done
   echo "OOM protection scores:"
   for cpid in $(pgrep -x cz-crystals); do echo -n "cz-crystals oom_score_adj="; cat /proc/$cpid/oom_score_adj; done
   echo "=== CUARZO_MEM_REPORT_END ==="''')
@@ -190,11 +192,14 @@ print("build_all.py patched & py_compile OK")
 # Verify pristine C source hash matches locally unit-tested source (newline-normalized)
 c_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cuarzo-qosd.c')
 c_sha = hashlib.sha256(open(c_path, 'rb').read().rstrip(b'\n') + b'\n').hexdigest()
-assert c_sha == "f8609166d1ae0ed4cb542a2d3d1014ae77271bb5af430b445e1f2107c3fdd744", f"cuarzo-qosd.c sha mismatch: {c_sha}"
+assert c_sha == "f28f107e83b4a8110d23a67122852fb4c15c61ad6a99acaf3d184726aa7f4ffa", f"cuarzo-qosd.c sha mismatch: {c_sha}"
+c_src_txt = open(c_path, "r").read()
+assert "sched_setaffinity" not in c_src_txt, "CPU pinning syscall found in daemon C source!"
+assert "ui-core" not in c_src_txt and "parse_cpu_list" not in c_src_txt, "Removed mode/cpu-list code still present!"
 
 # Shell syntax self-check (sh -n) on all embedded shell scripts after patching
 import subprocess
-for script_rel in ['/usr/local/libexec/cuarzo-memprobe.sh', '/usr/local/bin/cuarzo-qos-mode', '/usr/local/bin/cuarzo-session']:
+for script_rel in ['/usr/local/libexec/cuarzo-memprobe.sh', '/usr/local/bin/cuarzo-qos-status', '/usr/local/bin/cuarzo-session']:
     for m in re.finditer("write_chroot\\('" + re.escape(script_rel) + "', [fr]?'''(.*?)'''", s, re.S):
         r = subprocess.run(['sh', '-n'], input=m.group(1).encode(), capture_output=True)
         assert r.returncode == 0, f"sh -n failed for {script_rel}: {r.stderr.decode()}"
