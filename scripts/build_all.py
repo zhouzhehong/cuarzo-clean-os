@@ -195,7 +195,7 @@ try:
         allowlist = [
             'systemd-sysv','libpam-systemd','udev','dbus','dbus-user-session','kmod','initramfs-tools',
             'locales','console-setup','keyboard-configuration','sudo','ca-certificates','rsync','pciutils','usbutils',
-            'grub-common','grub-pc-bin','grub-pc','grub-efi-amd64-bin','efibootmgr','os-prober',
+            'grub-common','grub-pc-bin','grub-pc','grub-efi','grub-efi-amd64-bin','efibootmgr','os-prober',
             'network-manager','firmware-iwlwifi','firmware-misc-nonfree','intel-microcode',
             'cuarzo-desktop','libgl1-mesa-dri','libegl-mesa0','libgbm1','libdrm2','mesa-vulkan-drivers','qt6-wayland','xwayland',
             'pipewire-bin','wireplumber','pipewire-pulse','rtkit','pulseaudio-utils','sound-theme-freedesktop',
@@ -280,16 +280,15 @@ try:
     os.makedirs(f'{CHROOT}/var/cache/greetd', exist_ok=True)
     crun('chown -R greeter:greeter /var/cache/greetd || true', check=False)
 
+    # Exact official upstream /etc/pam.d/greetd from Debian greetd package (offline, pristine)
     write_chroot('/etc/pam.d/greetd', '''#%PAM-1.0
-auth       required     pam_securetty.so
-auth       requisite    pam_nologin.so
-auth       required     pam_unix.so
-account    required     pam_unix.so
-password   required     pam_unix.so
-session    required     pam_unix.so
-session    optional     pam_loginuid.so
-session    optional     pam_keyinit.so force revoke
-session    optional     pam_systemd.so
+@include login
+
+-auth        optional        pam_gnome_keyring.so
+-auth        optional        pam_kwallet5.so
+
+-session     optional        pam_gnome_keyring.so auto_start
+-session     optional        pam_kwallet5.so auto_start
 ''')
 
     greetd_bin = '/usr/sbin/greetd' if os.path.exists(f'{CHROOT}/usr/sbin/greetd') else '/usr/bin/greetd'
@@ -325,23 +324,16 @@ if [ -z "$CZ_REAM_GAPI" ]; then
     fi
 fi
 export CZ_REAM_GAPI
+if [ "$CZ_REAM_GAPI" = "RS" ]; then
+    export WEBKIT_DISABLE_DMABUF_RENDERER="${{WEBKIT_DISABLE_DMABUF_RENDERER:-1}}"
+fi
 export CZ_ASSET_BROKER_MODE="${{CZ_ASSET_BROKER_MODE:-local}}"
 export CZ_REAM_VK_ALLOW_CPU="${{CZ_REAM_VK_ALLOW_CPU:-1}}"
-export CZ_LOUVRE_LOG_LEVEL="${{CZ_LOUVRE_LOG_LEVEL:-4}}"
-export CZ_REAM_LOG_LEVEL="${{CZ_REAM_LOG_LEVEL:-4}}"
-export CZ_KAY_LOG_LEVEL="${{CZ_KAY_LOG_LEVEL:-4}}"
-export CZ_SRM_LOG_LEVEL="${{CZ_SRM_LOG_LEVEL:-4}}"
 export XDG_SESSION_TYPE=wayland
 export QT_QPA_PLATFORM="${{QT_QPA_PLATFORM:-wayland;xcb}}"
-echo "Cuarzo wrapper launching {real_bin} with CZ_REAM_GAPI=$CZ_REAM_GAPI BROKER=$CZ_ASSET_BROKER_MODE" >&2
 exec {real_bin} "$@"
 ''', mode='0755')
     session_cmd = '/usr/local/bin/cuarzo-session'
-
-    write_chroot('/etc/systemd/journald.conf', '''[Journal]
-ForwardToConsole=yes
-ForwardToWall=no
-''')
 
     write_chroot('/etc/greetd/config.toml', f'''[terminal]
 vt = 7
@@ -363,6 +355,8 @@ user = "greeter"
 ''')
     write_chroot('/etc/systemd/system-generators/cuarzo-live-autologin', f'''#!/bin/sh
 grep -q 'boot=live' /proc/cmdline 2>/dev/null || exit 0
+id liveuser >/dev/null 2>&1 || exit 0
+[ -f /etc/sudoers.d/liveuser ] || exit 0
 d=/run/systemd/system/greetd.service.d
 mkdir -p "$d"
 cat > "$d/zz-live-autologin.conf" <<'CONF'
@@ -400,7 +394,7 @@ ConditionPathExists=/etc/sudoers.d/liveuser
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'deluser --remove-home liveuser || userdel -r -f liveuser || true; rm -f /etc/sudoers.d/liveuser; systemctl disable cuarzo-cleanup-liveuser.service || true'
+ExecStart=/bin/sh -c 'deluser --remove-home liveuser || userdel -r -f liveuser || true; rm -f /etc/sudoers.d/liveuser /etc/greetd/config-live.toml /etc/systemd/system-generators/cuarzo-live-autologin /etc/systemd/system/cuarzo-memprobe.service /usr/local/libexec/cuarzo-memprobe.sh; systemctl disable cuarzo-cleanup-liveuser.service || true'
 
 [Install]
 WantedBy=multi-user.target
@@ -444,9 +438,9 @@ sleep 50
   echo "--- failed system units ---"
   systemctl --failed --no-pager
   echo "--- failed user units ---"
-  sudo -u liveuser XDG_RUNTIME_DIR=/run/user/1000 systemctl --user --no-pager --failed
+  sudo -u liveuser XDG_RUNTIME_DIR=/run/user/$(id -u liveuser) systemctl --user --no-pager --failed
   echo "--- key services ---"
-  systemctl is-active upower.service NetworkManager.service xdg-desktop-portal.service
+  systemctl is-active upower.service NetworkManager.service
   pgrep -a crystals
   ls -la /dev/dri
   echo "=== CUARZO_MEM_REPORT_END ==="
@@ -455,14 +449,14 @@ sleep 50
 # Launch real Cuarzo / desktop apps on the Wayland compositor to verify client windows
 VOY="$(command -v cz-voyager || command -v voyager || true)"
 if [ -n "$VOY" ]; then
-  sudo -u liveuser env XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=louvre QT_QPA_PLATFORM=wayland \
+  sudo -u liveuser env XDG_RUNTIME_DIR=/run/user/$(id -u liveuser) WAYLAND_DISPLAY=louvre QT_QPA_PLATFORM=wayland \
     setsid "$VOY" </dev/null >/tmp/voyager-win.log 2>&1 &
-  echo "Launched file manager: $VOY" > /dev/ttyS0
+  echo "Launched browser: $VOY" > /dev/ttyS0
 else
-  echo "File manager binary not found!" > /dev/ttyS0
+  echo "Voyager binary not found!" > /dev/ttyS0
 fi
 sleep 8
-sudo -u liveuser env XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=louvre \
+sudo -u liveuser env XDG_RUNTIME_DIR=/run/user/$(id -u liveuser) WAYLAND_DISPLAY=louvre \
   setsid /usr/bin/foot /usr/bin/btop </dev/null >/tmp/foot-win.log 2>&1 &
 echo "Launched terminal window with btop" > /dev/ttyS0
 sleep 20
@@ -497,11 +491,6 @@ WantedBy=multi-user.target
     run(f'sudo mkdir -p {os.path.dirname(mlk)}')
     if os.path.lexists(mlk): os.remove(mlk)
     run(f'sudo ln -s ../cuarzo-memprobe.service {mlk}')
-
-    sp = f'{CHROOT}/etc/calamares/settings.conf'
-    if os.path.exists(sp):
-        s = open(sp).read().replace('  - shellprocess\n', '')
-        write_chroot('/etc/calamares/settings.conf', s)
 
     write_chroot('/home/liveuser/Desktop/Install-Cuarzo-OS.desktop', '''[Desktop Entry]
 Type=Application

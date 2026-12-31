@@ -1,54 +1,31 @@
-# Cuarzo Clean OS
+# Cuarzo Clean OS 0.1
 
-一个从零搭建的极简、干净桌面 Linux 发行版：**原版 Linux 7.4 主线内核源码自编译 + Debian 13（trixie）`minbase` 纯净底座 + Cuarzo 自研桌面**，彻底不安装 GNOME Shell / Mutter / GDM3 / Plasma 等默认笨重桌面外壳。
+纯净、单系统、低内存占用的 Linux 发行版：**原版 Linux 7.4 主线内核自编译 + Debian 13 `minbase` 底座 + Cuarzo 原生桌面环境**。
 
-## 核心设计原则（严格按约定执行）
+## 设计原则
 
-1. **原版主线内核**：直接从 `cdn.kernel.org` 获取 Linux 7.4 原版源码编译，针对华硕 K401UQK（i5-7200U + Intel HD 620 + NVIDIA 940MX 双显卡本）精简无关驱动模块：
-   - 保留 `i915` 核显、`iwlwifi`/`iwlmvm`（Intel AC 8265 无线）、NVMe/SATA 存储、USB xHCI/EHCI、Realtek/Intel 有线网卡、HDA Realtek 声卡；
-   - 显式关闭 `nouveau` 开源 N 卡驱动，避免 Optimus 双显卡笔记本开机黑屏或抢占核显；
-   - 关闭媒体采集卡/KVM 虚拟化/机顶盒解码等与笔记本日常无关的大批驱动；开启 `SQUASHFS`、`OVERLAY_FS` 支持 Live U 盘模式。
-2. **底座零桌面预装**：用 `debootstrap --variant=minbase` 从零构建 Debian 13 最小系统，只按显式白名单装包（`--no-install-recommends`），绝不顺手拉入 GNOME 全家桶。
-3. **应用取舍规则**：
-   - **Cuarzo 自带组件一律用 Cuarzo 的，底座重复项全部删除/不装**：
-     - 桌面/文件管理器/压缩解压：`cz-desk`（不装 Nautilus / Thunar / PCManFM / Dolphin）
-     - 图片与 PDF 查看：`cz-retina`
-     - 系统设置：`cz-settings`
-     - 浏览器：`cz-voyager`（基于 Cuarzo 定制 WPE WebKit）
-     - 顶栏 / Dock / 启动台 / 通知 / 全局菜单：`cz-firmament` / `cz-shelf` / `cz-launchpad` / `cz-gazette` / `cz-appmenu`
-     - 合成器：`cz-crystals`（基于自研 Louvre Wayland 库）；锁屏：`cz-doorman`
-     - 日历 / 通讯录 / 提醒 / 邮件：`cz-calendar` / `cz-contacts` / `cz-reminders` / `cz-mail`
-   - **Cuarzo 没有自带的，由底座精简补位**：
-     - 终端模拟器：`foot`（Wayland 原生轻量终端）
-     - 纯文本编辑器：`mousepad`
-     - GUI 任务管理器：`xfce4-taskmanager`（另附 C++ 写的命令行 `btop` 做内存/CPU 监控）
-4. **轻量登录与权限接口**：使用 `greetd` + `tuigreet`（不装 GDM/SDDM/LightDM 重型显示管理器），PAM 配置 `pam_systemd.so` + `pam_loginuid.so`，确保 Louvre 合成器通过 logind 正常拿到显卡 seat 和 `systemd --user` 会话。
-5. **小内存友好（目标 4GB 物理内存机型）**：
-   - 默认关闭 `apt-daily` / `apt-daily-upgrade` 后台自动更新定时器；
-   - 屏蔽 `packagekit` 后台守护进程（Cuarzo 桌面不依赖它）；
-   - 中文字体预装 `fonts-noto-cjk` + 图标字体 `Inter` + `fcitx5` 拼音输入法；
-   - 安装到硬盘后由 systemd 一次性服务自动删除 Live 试用账号 `liveuser` 并自注销；卸载 Live 专用的 `live-boot`/`live-config` 与安装器由 Calamares 官方 Debian 配置自动完成。
+- **内核原版干净**：直接从 kernel.org 拉取 Linux 7.4 主线源码编译（`LOCALVERSION=-cuarzo`），不打第三方补丁；关闭 Nouveau（避免双显卡老本黑屏），内置笔记本常用的 i915、IWLWIFI/iwlmvm、AHCI、NVMe、USB、HD-Audio 驱动，启用 `USER_NS`、`FUSE_FS`、`BPF_SYSCALL`、`ZRAM`。
+- **桌面只有 Cuarzo**：不装 GNOME、KDE Plasma 桌面壳或主题换皮。顶栏 Firmament、Dock（Shelf）、桌面与文件 Desk、启动台 Launchpad、通知 Gazette、合成器 Crystals、设置、看图 Retina、浏览器 Voyager、锁屏 Doorman 均为 Cuarzo 官方原生组件。
+- **重复软件严格剔除**：文件管理器、看图、浏览器、设置、日历、邮件等一律使用 Cuarzo 自带的；底座只在 Cuarzo 缺失的品类补位（终端 `foot`、文本编辑器 `mousepad`、图形任务管理器 `xfce4-taskmanager`、命令行 `btop`）。
+- **4GB 内存友好**：内置 `zram-generator`（lz4 内存压缩交换，容量为物理内存一半且上限 2GB，纯内核实现、无后台守护进程），防止内存打满卡死。
+- **安装前后干净分离**：U 盘 Live 模式自动进入桌面（账号 `liveuser`）；安装到硬盘后首次启动自动删除 `liveuser`、Live 自动登录配置和诊断探针，进入 `greetd` + `tuigreet` 正常密码登录。
 
-## 使用与安装（单系统替换）
+## 下载与校验
 
-1. 下载 ISO 和 `SHA256SUMS.txt`（发布链接与校验值在每次发布构建后更新到本 README 底部），校验 SHA256 一致。
-2. 在 Windows 下用 **Rufus**（选 DD 或默认 ISO 模式均可）或 **Ventoy** 把 ISO 写入 U 盘。
-3. 华硕笔记本开机按 `Esc`/`F2` 进 BIOS，确认 **Secure Boot 关闭**（自编译内核未做微软 Secure Boot 签名），从 U 盘启动。
-4. 默认菜单 `Live Try Desktop` 进入 U 盘试用桌面（Live 模式自动以 `liveuser` 登录桌面，密码 `live`，sudo 免密）。桌面上有“安装 Cuarzo Clean OS”快捷方式，或在应用列表中运行 Calamares。
-5. 在 Calamares 分区步骤选择擦除整块 SSD 建立单系统（会替换掉原有的开鸿 KaihongOS），格式化为 `ext4`。安装完成后拔掉 U 盘重启，进入 `tuigreet` 登录界面输入你安装时创建的账号密码即进入 Cuarzo 桌面。
+- Release 页面：https://github.com/zhouzhehong/cuarzo-clean-os/releases/tag/v0.1.0
+- ISO 直链：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.0/Cuarzo-Clean-OS-0.1-amd64.iso
+- SHA256 校验值：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.0/SHA256SUMS.txt
+- 纯净度审计报告：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.0/FINAL_AUDIT.txt
 
-## 关于苹方字体（版权合规说明）
+每次推送到 `main` 分支，`GitHub Actions` 会自动完成：编译 Linux 7.4 内核 -> 构建 `minbase` chroot -> 纯净度硬断言审计（禁止任何 `gnome-*`、GNOME Shell、Nautilus/Thunar/Dolphin 等重复应用） -> 打包 BIOS/UEFI 双引导 ISO -> QEMU UEFI 实机启动、抓 20 帧屏幕截图、串口输出内存报告并自动打开浏览器与终端验证窗口渲染。
 
-苹方（PingFang SC）是 Apple 的闭源商业字体，公开仓库与公开 ISO **不分发任何苹方字体文件**。ISO 默认使用 Cuarzo 官方原生搭配的 Inter 字体及 Noto CJK 中文字体。如果个人在自己电脑上使用已提取的苹方字体，可在安装好系统后于本地用户目录中自行替换（无需 root，不影响系统包）。
+## 安装步骤（U 盘写入会清空 U 盘数据）
 
-## 完整构建脚本与内核配置归档
+1. 用 **Rufus**（DD 模式或 ISO 模式均可）、**balenaEtcher** 或 **Ventoy** 把 `Cuarzo-Clean-OS-0.1-amd64.iso` 写入 U 盘。
+2. 华硕笔记本关机，插入 U 盘，开机连续按 **Esc**（启动菜单）或 **F2**（BIOS），选择 UEFI 模式下的 U 盘启动（Secure Boot 需关闭，因自编译内核未做微软签名）。
+3. GRUB 菜单默认第一项 `Cuarzo Clean OS - Live Try Desktop`：先用 Live 试用验证 Wi-Fi（Intel AC 8265）、触控板、声音、亮度、电源电量显示是否正常，**Live 试用不会改动硬盘数据**。
+4. 确认无误后双击桌面右侧的 **“安装 Cuarzo Clean OS”** 图标打开 Calamares：分区方式选择**抹掉整个磁盘**（自动单系统覆盖原系统），按提示创建你的正式用户名和密码完成安装并重启。
 
-完整可复现构建脚本、完整 Linux 7.4 `.config` 和软件包审计报告已打包为源码归档：
+## 关于苹方字体
 
-- 源码包下载：https://aka.doubaocdn.com/s/4dC4qZXp2e
-- 本仓库 `scripts` 说明与精简覆盖项见 `kernel/` 目录。
-
-## 许可证
-
-- 构建脚本：MIT License
-- Linux 内核：GPL-2.0；Debian 软件包遵循各自许可证；Cuarzo 各组件遵循 LGPL-2.1。
+苹果苹方（PingFang SC）是闭源商业字体，不能打包进公开分发的 ISO 和 GitHub 仓库。镜像内置开源的 `Inter` 英文字体 + `Noto Sans CJK` 中文字体。如需苹方观感，可在进入桌面后自行将合法提取的苹方字体放入 `~/.local/share/fonts/` 并执行 `fc-cache -f` 后通过字体配置替换默认 sans-serif 字体。
