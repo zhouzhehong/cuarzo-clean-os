@@ -78,7 +78,7 @@ try:
     run('sudo apt-get update -y -o Acquire::Retries=3')
     run('sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends '
         'debootstrap squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin '
-        'mtools dosfstools qemu-system-x86 qemu-utils ovmf zstd xz-utils cpio '
+        'mtools dosfstools qemu-system-x86 qemu-system-modules-opengl libgl1-mesa-dri qemu-utils ovmf zstd xz-utils cpio '
         'ca-certificates curl gnupg bc bison flex libssl-dev libelf-dev kmod '
         'python3-pil python3-yaml')
     log('Disk after cleanup:\n' + out('df -h /'))
@@ -309,14 +309,31 @@ session    optional     pam_systemd.so
 export XDG_RUNTIME_DIR="${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}"
 mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
-export CZ_REAM_GAPI="${{CZ_REAM_GAPI:-GL}}"
+if [ -z "$CZ_REAM_GAPI" ]; then
+    if ls /dev/dri/renderD* >/dev/null 2>&1; then
+        CZ_REAM_GAPI=GL
+    else
+        CZ_REAM_GAPI=RS
+    fi
+fi
+export CZ_REAM_GAPI
+export CZ_ASSET_BROKER_MODE="${{CZ_ASSET_BROKER_MODE:-local}}"
 export CZ_REAM_VK_ALLOW_CPU="${{CZ_REAM_VK_ALLOW_CPU:-1}}"
+export CZ_LOUVRE_LOG_LEVEL="${{CZ_LOUVRE_LOG_LEVEL:-4}}"
+export CZ_REAM_LOG_LEVEL="${{CZ_REAM_LOG_LEVEL:-4}}"
+export CZ_KAY_LOG_LEVEL="${{CZ_KAY_LOG_LEVEL:-4}}"
+export CZ_SRM_LOG_LEVEL="${{CZ_SRM_LOG_LEVEL:-4}}"
 export XDG_SESSION_TYPE=wayland
 export QT_QPA_PLATFORM="${{QT_QPA_PLATFORM:-wayland;xcb}}"
-echo "<3>Cuarzo wrapper launching {real_bin} with CZ_REAM_GAPI=$CZ_REAM_GAPI" > /dev/kmsg 2>/dev/null || true
+echo "Cuarzo wrapper launching {real_bin} with CZ_REAM_GAPI=$CZ_REAM_GAPI BROKER=$CZ_ASSET_BROKER_MODE" >&2
 exec {real_bin} "$@"
 ''', mode='0755')
     session_cmd = '/usr/local/bin/cuarzo-session'
+
+    write_chroot('/etc/systemd/journald.conf', '''[Journal]
+ForwardToConsole=yes
+ForwardToWall=no
+''')
 
     write_chroot('/etc/greetd/config.toml', f'''[terminal]
 vt = 7
@@ -393,13 +410,12 @@ WantedBy=multi-user.target
 
     write_chroot('/etc/systemd/system/cuarzo-memprobe.service', '''[Unit]
 Description=Cuarzo Live memory usage probe (diagnostic)
-ConditionPathExists=/run/live/medium
 After=graphical.target
 
 [Service]
 Type=oneshot
 TimeoutStartSec=180
-ExecStart=/bin/sh -c 'sleep 45; { echo "=== CUARZO_MEM_REPORT_BEGIN ==="; free -m; ps -eo rss,comm --sort=-rss | head -n 18; echo "--- failed units ---"; systemctl --failed --no-pager || true; echo "--- compositor/greetd procs ---"; pgrep -a crystals || true; pgrep -a greetd || true; echo "--- drm/gpu/fault dmesg ---"; dmesg | grep -i -E "drm|dri|segfault|cuarzo|wrapper|kay|ream|louvre" | tail -n 40 || true; echo "=== CUARZO_MEM_REPORT_END ==="; } > /dev/console 2>&1'
+ExecStart=/bin/sh -c 'sleep 35; systemctl disable cuarzo-memprobe.service >/dev/null 2>&1 || true; { echo "=== CUARZO_MEM_REPORT_BEGIN ==="; free -m; ps -eo rss,comm --sort=-rss | head -n 20; echo "--- failed units ---"; systemctl --failed --no-pager || true; echo "--- compositor/greetd procs ---"; pgrep -a crystals || true; pgrep -a greetd || true; ls -la /dev/dri || true; echo "--- user systemctl ---"; sudo -u liveuser XDG_RUNTIME_DIR=/run/user/1000 systemctl --user --no-pager --failed 2>&1 || true; echo "=== CUARZO_MEM_REPORT_END ==="; } > /dev/console 2>&1'
 
 [Install]
 WantedBy=multi-user.target
@@ -546,11 +562,29 @@ menuentry "Cuarzo Clean OS - Safe Graphics (nomodeset)" {
             log(f'Using UEFI (OVMF) dual-pflash: {code_src} + {var_src}')
     else:
         log('OVMF not found, falling back to BIOS boot')
-    qcmd = (f'sudo qemu-system-x86_64 -machine pc,accel={accel} -cpu max -smp 4 -m 3072 '
-            f'{uefi_arg} -cdrom {iso_path} -boot order=d -vga virtio -display none '
-            f'-serial file:{serial_log} -monitor unix:{mon_sock},server,nowait -no-reboot')
-    log('Starting QEMU: ' + qcmd)
-    qp = subprocess.Popen(qcmd, shell=True, start_new_session=True)
+    base_q = (f'sudo qemu-system-x86_64 -machine pc,accel={accel} -cpu max -smp 4 -m 3072 '
+              f'{uefi_arg} -cdrom {iso_path} -boot order=d')
+    tail_q = f'-serial file:{serial_log} -monitor unix:{mon_sock},server,nowait -no-reboot'
+
+    qp = None
+    def launch_q(extra):
+        global qp
+        if os.path.exists(mon_sock): os.remove(mon_sock)
+        open(serial_log, 'w').close()
+        qc = f'{base_q} {extra} {tail_q}'
+        log('Starting QEMU: ' + qc)
+        qp = subprocess.Popen(qc, shell=True, start_new_session=True)
+        time.sleep(6)
+        return qp.poll() is None and os.path.exists(mon_sock)
+
+    if not launch_q('-vga none -device virtio-vga-gl -display egl-headless'):
+        log('virtio-vga-gl egl-headless failed to stay up, falling back to -vga virtio')
+        try:
+            os.killpg(os.getpgid(qp.pid), signal.SIGTERM)
+        except Exception:
+            pass
+        time.sleep(1)
+        launch_q('-vga virtio -display none')
 
     from PIL import Image
     def hmp(cmd):
