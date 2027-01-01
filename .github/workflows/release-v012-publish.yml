@@ -1,3 +1,4 @@
+# Release v0.1.2 publisher (triggered on update of existing workflow file)
 name: Publish Cuarzo Clean OS v0.1.2 Release
 on:
   push:
