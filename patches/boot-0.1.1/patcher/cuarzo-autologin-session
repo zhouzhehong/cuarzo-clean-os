@@ -1,0 +1,51 @@
+#!/bin/sh
+# Cuarzo 首次登录会话包装器：启动桌面会话，并在 Wayland 合成器就绪后拉起 Cuarzo 原生锁屏密码框
+# cz-doorman-lock 退出码约定：0 = 密码验证成功已解锁；非 0 = 锁屏未能建立/被异常终止
+# 解锁成功后守护进程立即退出，平时桌面上没有任何额外常驻后台进程（与 Mac 自动登录后校验锁屏类似）。
+
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+LOG_FILE="${XDG_RUNTIME_DIR}/cuarzo-login-lock.log"
+
+(
+    SOCK_NAME=""
+    i=0
+    while [ "$i" -lt 200 ]; do
+        if [ -S "$XDG_RUNTIME_DIR/louvre" ]; then
+            SOCK_NAME="louvre"
+            break
+        fi
+        for s in "$XDG_RUNTIME_DIR"/wayland-*; do
+            [ -S "$s" ] || continue
+            SOCK_NAME="$(basename "$s")"
+            break
+        done
+        [ -n "$SOCK_NAME" ] && break
+        sleep 0.1
+        i=$((i + 1))
+    done
+
+    [ -z "$SOCK_NAME" ] && SOCK_NAME="louvre"
+    # 给桌面合成器第一帧留一点渲染缓冲，确保锁屏一上来就有完整壁纸与圆角窗体
+    sleep 1
+
+    echo "$(date): starting cz-doorman-lock on WAYLAND_DISPLAY=$SOCK_NAME" >> "$LOG_FILE" 2>/dev/null
+    FAILS=0
+    while true; do
+        WAYLAND_DISPLAY="$SOCK_NAME" /usr/bin/cz-doorman-lock >> "$LOG_FILE" 2>&1
+        RC=$?
+        if [ "$RC" -eq 0 ]; then
+            echo "$(date): unlocked successfully, lock daemon exiting" >> "$LOG_FILE" 2>/dev/null
+            exit 0
+        fi
+        FAILS=$((FAILS + 1))
+        echo "$(date): cz-doorman-lock exited rc=$RC (attempt $FAILS)" >> "$LOG_FILE" 2>/dev/null
+        if [ "$FAILS" -gt 20 ]; then
+            sleep 15
+            FAILS=10
+        else
+            sleep 1
+        fi
+    done
+) &
+
+exec /usr/local/bin/cuarzo-session "$@"

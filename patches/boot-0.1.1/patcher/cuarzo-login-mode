@@ -1,0 +1,67 @@
+#!/bin/sh
+# Cuarzo 登录方式切换工具：
+#   sudo cuarzo-login-mode lock    -> 自动进入会话 + Cuarzo 原生锁屏密码框（默认）
+#   sudo cuarzo-login-mode prompt -> 终端文字登录器 tuigreet（用户名+密码）
+#   sudo cuarzo-login-mode status -> 查看当前模式
+
+set -e
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CFG=/etc/greetd/config.toml
+MODE="${1:-status}"
+
+detect_user() {
+    awk -F: '$3 >= 1000 && $3 < 65534 && $7 !~ /(nologin|false)$/ { print $1; exit }' /etc/passwd
+}
+
+USER_NAME="$(detect_user)"
+[ -z "$USER_NAME" ] && USER_NAME="kun"
+
+write_prompt() {
+    cat > "$CFG" <<EOF
+[terminal]
+vt = 7
+
+[default_session]
+command = "/usr/bin/tuigreet --time --asterisks --remember --cmd /usr/local/bin/cuarzo-session"
+user = "greeter"
+EOF
+}
+
+write_lock() {
+    cat > "$CFG" <<EOF
+[terminal]
+vt = 7
+
+[initial_session]
+command = "/usr/local/bin/cuarzo-autologin-session"
+user = "$USER_NAME"
+
+[default_session]
+command = "/usr/bin/tuigreet --time --asterisks --remember --cmd /usr/local/bin/cuarzo-session"
+user = "greeter"
+EOF
+}
+
+case "$MODE" in
+    lock)
+        [ -f "$CFG" ] && cp -p "$CFG" "$CFG.bak.$(date +%s)" || true
+        write_lock
+        echo "已切换为「原生锁屏密码」模式（首次启动自动拉起 Cuarzo 锁屏，用户：$USER_NAME）"
+        ;;
+    prompt)
+        [ -f "$CFG" ] && cp -p "$CFG" "$CFG.bak.$(date +%s)" || true
+        write_prompt
+        echo "已切换为「终端登录框 tuigreet」模式（现在已有文字控制台，文字清晰可见）"
+        ;;
+    status)
+        if grep -q 'cuarzo-autologin-session' "$CFG" 2>/dev/null; then
+            echo "当前模式：原生锁屏密码 (lock)"
+        else
+            echo "当前模式：终端登录框 tuigreet (prompt)"
+        fi
+        ;;
+    *)
+        echo "用法: sudo cuarzo-login-mode [lock|prompt|status]" >&2
+        exit 1
+        ;;
+esac
