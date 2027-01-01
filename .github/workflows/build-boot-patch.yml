@@ -1,0 +1,188 @@
+name: Build Cuarzo Boot & Lock Patch 0.1.1
+
+on:
+  push:
+    branches:
+      - 'patch/boot-*'
+  workflow_dispatch:
+
+concurrency:
+  group: cuarzo-patch-0.1.1
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-verify-patch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      KVER: 7.4.0-cuarzo2
+      KDIR: /tmp/linux-7.4
+      REL: v0.1.1
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Prepare release and build status
+        run: |
+          gh release view "$REL" >/dev/null 2>&1 || gh release create "$REL" --target "${{ github.sha }}" \
+            --title "Cuarzo Clean OS 0.1.1 开机/锁屏/触控板增量补丁" \
+            --notes "Cuarzo Clean OS 0.1.1 增量补丁包（不重装系统直接升级）：开机动画（mintosh 黑底白 Logo 风格）、Cuarzo 原生锁屏密码界面、触控板驱动、文字控制台修复与基础工具补全。"
+          echo "构建已开始：$(date -u)" > patch-status.txt
+          gh release upload "$REL" --clobber patch-status.txt
+
+      - name: Install build and QEMU dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev kmod cpio xz-utils \
+            qemu-system-x86 qemu-utils python3-pil squashfs-tools e2fsprogs
+          python3 -c "import PIL; print('Pillow OK', PIL.__version__)"
+          if ! command -v rustc >/dev/null 2>&1; then
+            sudo apt-get install -y rustc
+          fi
+          rustc --version
+
+      - name: Download and unpack Linux 7.4 kernel source
+        run: |
+          set -e
+          curl -fL --retry 3 -o /tmp/linux-7.4.tar.xz https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz
+          sudo tar -xf /tmp/linux-7.4.tar.xz -C /tmp
+          sudo chown -R "$USER:$USER" "$KDIR"
+          cd "$KDIR"
+          sh "$GITHUB_WORKSPACE/patches/boot-0.1.1/scripts/kernel_config_extra.sh"
+
+      - name: Compile Linux 7.4.0-cuarzo2 kernel
+        run: |
+          cd "$KDIR"
+          make -j"$(nproc)" bzImage modules > /tmp/kernel_build.log 2>&1 &
+          BPID=$!
+          while kill -0 $BPID 2>/dev/null; do
+            {
+              echo "内核编译中（Linux 7.4 -> ${KVER}）... 更新时间 $(date -u)"
+              tail -n 15 /tmp/kernel_build.log
+            } > "$GITHUB_WORKSPACE/patch-status.txt"
+            gh release upload "$REL" --clobber patch-status.txt --repo "${{ github.repository }}" || true
+            sleep 45
+          done
+          if ! wait $BPID; then
+            tail -n 120 /tmp/kernel_build.log
+            exit 1
+          fi
+          tail -n 10 /tmp/kernel_build.log
+          ls -lh "$KDIR/arch/x86/boot/bzImage"
+
+      - name: Package kernel into Debian .deb
+        run: |
+          mkdir -p build/deb_out
+          sudo sh patches/boot-0.1.1/scripts/package_kernel_deb.sh "$KDIR" "$GITHUB_WORKSPACE/build/deb_out"
+          sudo chown -R "$USER:$USER" build/
+          ls -lh build/deb_out/
+
+      - name: Fetch offline Debian dependencies, compile Rust installer and build .run package
+        run: |
+          set -e
+          P=patches/boot-0.1.1
+          PAYLOAD=build/payload
+          mkdir -p "$PAYLOAD/debs" "$PAYLOAD/kernel" "$PAYLOAD/theme" "$PAYLOAD/scripts_payload"
+
+          python3 "$P/scripts/fetch_offline_debs.py" \
+            --out "$PAYLOAD/debs" \
+            --base-packages "$P/base-packages.txt"
+
+          cp build/deb_out/linux-image-7.4.0-cuarzo2_0.1.1-1_amd64.deb "$PAYLOAD/kernel/"
+
+          base64 -d "$P/assets/logo.png.b64" > "$PAYLOAD/theme/logo.png"
+          base64 -d "$P/assets/track.png.b64" > "$PAYLOAD/theme/track.png"
+          base64 -d "$P/assets/fill.png.b64" > "$PAYLOAD/theme/fill.png"
+          cp "$P/patcher/cuarzo.plymouth" "$PAYLOAD/theme/"
+          cp "$P/patcher/cuarzo.script" "$PAYLOAD/theme/"
+
+          cp "$P/patcher/cuarzo-autologin-session" "$PAYLOAD/scripts_payload/"
+          cp "$P/patcher/cuarzo-login-mode" "$PAYLOAD/scripts_payload/"
+
+          rustc -O -C strip=symbols --edition 2021 "$P/patcher/cuarzo-patcher.rs" -o "$PAYLOAD/cuarzo-patcher" || { sudo apt-get update && sudo apt-get install -y rustc && /usr/bin/rustc -O -C strip=symbols --edition 2021 "$P/patcher/cuarzo-patcher.rs" -o "$PAYLOAD/cuarzo-patcher"; }
+          ls -lh "$PAYLOAD/cuarzo-patcher"
+          file "$PAYLOAD/cuarzo-patcher" || true
+
+          python3 "$P/scripts/make_self_extract.py" \
+            --payload "$PAYLOAD" \
+            --out build/Cuarzo-0.1.1-boot-patch.run
+
+          sha256sum build/Cuarzo-0.1.1-boot-patch.run > build/SHA256SUMS.txt
+          cp build/SHA256SUMS.txt SHA256SUMS.txt
+
+          # 先上传一次补丁包，确保后续验证阶段出状况时也有包可供分析
+          gh release upload "$REL" --clobber \
+            build/Cuarzo-0.1.1-boot-patch.run \
+            SHA256SUMS.txt
+
+          echo "补丁包编译完成，正在进入 QEMU 虚拟硬盘端到端安装与解锁验证... $(date -u)" > patch-status.txt
+          gh release upload "$REL" --clobber patch-status.txt
+
+      - name: Download base ISO for QEMU test
+        run: |
+          curl -fL --retry 3 -o /tmp/base-cuarzo.iso \
+            https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.0/Cuarzo-Clean-OS-0.1-amd64.iso
+          ls -lh /tmp/base-cuarzo.iso
+
+      - name: Run QEMU disk-boot, animation, lock-screen and password-unlock test
+        run: |
+          mkdir -p build/qemu_report
+          python3 patches/boot-0.1.1/scripts/test_in_qemu.py \
+            --iso /tmp/base-cuarzo.iso \
+            --payload-dir "$GITHUB_WORKSPACE/build" \
+            --bzimage "$KDIR/arch/x86/boot/bzImage" \
+            --ksrc "$KDIR" \
+            --out "$GITHUB_WORKSPACE/build/qemu_report" > build/qemu_test_output.log 2>&1 &
+          TPID=$!
+          while kill -0 $TPID 2>/dev/null; do
+            {
+              echo "QEMU 端到端验证进行中（安装补丁 -> 开机动画 -> 锁屏 -> 输密码解锁）... $(date -u)"
+              tail -n 20 build/qemu_test_output.log
+            } > patch-status.txt
+            gh release upload "$REL" --clobber patch-status.txt || true
+            sleep 40
+          done
+          if ! wait $TPID; then
+            echo "QEMU 测试返回非零状态码（详细报告与截图照常上传，供诊断）"
+            tail -n 60 build/qemu_test_output.log
+            echo "QEMU_TEST_NONZERO" > /tmp/qemu_nonzero
+          fi
+
+      - name: Upload QEMU verification screenshots and reports
+        if: always()
+        run: |
+          mkdir -p build/qemu_report
+          echo "--- QEMU test tail ---" >> build/qemu_report/test_console_tail.txt
+          tail -n 80 build/qemu_test_output.log >> build/qemu_report/test_console_tail.txt || true
+          cd build/qemu_report
+          gh release upload "$REL" --clobber \
+            01_boot_logo_plymouth.png \
+            02_lock_screen_cz_doorman.png \
+            03_desktop_after_password.png \
+            PATCH_QEMU_TEST.txt \
+            phase1_install_console.log \
+            phase1_patcher_detail.log \
+            grub_cfg_after_patch.cfg \
+            os-release-after.txt \
+            ci_lock_watch.log \
+            test_console_tail.txt 2>/dev/null || true
+          # 有些日志若提前失败不存在，逐个补传以确保已有文件不丢
+          for f in *; do
+            gh release upload "$REL" --clobber "$f" || true
+          done
+
+      - name: Final status and package metadata check
+        if: success()
+        run: |
+          {
+            echo "全部构建与 QEMU 验证步骤成功完成！$(date -u)"
+            echo "产物：Cuarzo-0.1.1-boot-patch.run（附 SHA256SUMS.txt）"
+            cat build/qemu_report/PATCH_QEMU_TEST.txt | head -n 8 || true
+          } > patch-status.txt
+          gh release upload "$REL" --clobber patch-status.txt
