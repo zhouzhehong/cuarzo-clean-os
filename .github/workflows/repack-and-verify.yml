@@ -1,9 +1,9 @@
-name: Repack & QEMU Verify Cuarzo 0.1.1 Patch (r2)
+name: Repack & QEMU Verify Cuarzo 0.1.1 Patch (r3)
 
 on:
   push:
     branches:
-      - 'patch/qemu-*'
+      - 'patch/qemu-verify'
   workflow_dispatch:
 
 permissions:
@@ -30,7 +30,57 @@ jobs:
             ovmf squashfs-tools e2fsprogs python3-pil rustc dosfstools
           rustc --version
 
-      - name: Reuse verified kernel deb & offline packages, rebuild Rust installer, pack r2 .run
+      - name: Apply verified source patches (SUID hardening + QEMU ext4 permission fixes)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          # 1) cuarzo-patcher.rs: insert SUID hardening before write_greetd_config
+          rp = Path("patches/boot-0.1.1/patcher/cuarzo-patcher.rs")
+          rs = rp.read_text()
+          anchor = "    write_greetd_config(lock_mode, &user_name)?;"
+          assert rs.count(anchor) == 1, f"rust anchor count={rs.count(anchor)}"
+          suid_code = (
+              "    for suid_bin in [\"/usr/sbin/unix_chkpwd\", \"/usr/bin/sudo\"] {\n"
+              "        if Path::new(suid_bin).exists() {\n"
+              "            if let Err(e) = fs::set_permissions(suid_bin, fs::Permissions::from_mode(0o4755)) {\n"
+              "                log(&format!(\"警告：设置 {} SUID 位失败: {}\", suid_bin, e));\n"
+              "            }\n"
+              "        }\n"
+              "    }\n"
+          )
+          rp.write_text(rs.replace(anchor, suid_code + anchor))
+          print("Patched cuarzo-patcher.rs with SUID hardening")
+
+          # 2) test_in_qemu.py: sudo mkfs.ext4, chmod debugfs dumps, prefer highest rN run file
+          tp = Path("patches/boot-0.1.1/scripts/test_in_qemu.py")
+          ts = tp.read_text()
+
+          old_mkfs = '    run(["mkfs.ext4", "-F", "-q", "-L", "cuarzo_root", "-d", rootfs, disk_img], timeout=300)'
+          assert ts.count(old_mkfs) == 1, "mkfs anchor missing"
+          ts = ts.replace(old_mkfs, '    sudo(["mkfs.ext4", "-F", "-q", "-L", "cuarzo_root", "-d", rootfs, disk_img], timeout=300)\n    sudo(["chmod", "0666", disk_img])')
+
+          old_ret = "    return p.returncode == 0 and Path(out_path).exists() and Path(out_path).stat().st_size > 0"
+          assert ts.count(old_ret) == 1, "return anchor missing"
+          ts = ts.replace(old_ret, '    sudo(["chmod", "0644", out_path], check=False)\n' + old_ret)
+
+          pat = re.compile(r"    # 优先选带 r2 的，否则第一个.*?return candidates\[0\]\.resolve\(\)", re.S)
+          matches = pat.findall(ts)
+          assert len(matches) == 1, f"find_run_file block matches={len(matches)}"
+          new_pick = (
+              '    import re as _re\n'
+              '    def rnum(p):\n'
+              '        m = _re.search("-r([0-9]+)", p.name)\n'
+              '        return int(m.group(1)) if m else 0\n'
+              '    return sorted(candidates, key=rnum, reverse=True)[0].resolve()'
+          )
+          ts = pat.sub(lambda _: new_pick, ts)
+          tp.write_text(ts)
+          print("Patched test_in_qemu.py OK")
+          PY
+
+      - name: Repack patch installer into r3 .run and upload to Release
         run: |
           set -e
           curl -fL --retry 3 -o /tmp/old_patch.run \
@@ -50,7 +100,7 @@ jobs:
           for m in tf.getmembers():
               if m.name.startswith('debs/') or m.name.startswith('kernel/'):
                   tf.extract(m, str(out), filter='data')
-          print("Extracted kernel deb and offline debs:", list((out / 'debs').glob('*.deb')).__len__())
+          print("Extracted offline debs:", len(list((out / 'debs').glob('*.deb'))))
           PY
 
           P=patches/boot-0.1.1
@@ -70,14 +120,14 @@ jobs:
           mkdir -p build
           python3 "$P/scripts/make_self_extract.py" \
             --payload "$PAYLOAD" \
-            --out build/Cuarzo-0.1.1-boot-patch-r2.run
+            --out build/Cuarzo-0.1.1-boot-patch-r3.run
 
-          (cd build && sha256sum Cuarzo-0.1.1-boot-patch-r2.run > SHA256SUMS-r2.txt)
+          (cd build && sha256sum Cuarzo-0.1.1-boot-patch-r3.run > SHA256SUMS-r3.txt)
           ls -lh build/
 
           gh release upload "$REL" --clobber \
-            build/Cuarzo-0.1.1-boot-patch-r2.run \
-            build/SHA256SUMS-r2.txt
+            build/Cuarzo-0.1.1-boot-patch-r3.run \
+            build/SHA256SUMS-r3.txt
 
       - name: Download base ISO for QEMU test
         run: |
@@ -88,47 +138,28 @@ jobs:
       - name: Run QEMU UEFI disk-boot, Plymouth, lock-screen and password-unlock test
         run: |
           mkdir -p build/qemu_report
-          set +e
           python3 patches/boot-0.1.1/scripts/test_in_qemu.py \
             --iso /tmp/base-cuarzo.iso \
             --payload-dir "$GITHUB_WORKSPACE/build" \
-            --out "$GITHUB_WORKSPACE/build/qemu_report" > build/qemu_test_output.log 2>&1
-          echo "QEMU_EXIT_CODE=$?" | tee build/qemu_report/qemu_exit_code.txt
-          tail -n 80 build/qemu_test_output.log
+            --out "$GITHUB_WORKSPACE/build/qemu_report" 2>&1 | tee build/qemu_test_output.log
+          exit ${PIPESTATUS[0]}
 
-      - name: Upload QEMU screenshots/reports to Release and report branch
+      - name: Upload QEMU screenshots and logs to Release (unique r3 filenames)
         if: always()
         run: |
-          mkdir -p build/qemu_report
-          cp build/qemu_test_output.log build/qemu_report/test_console_full.txt || true
-          cd build/qemu_report
-          for f in *.png *.txt *.log *.cfg; do
-            [ -f "$f" ] && gh release upload "$REL" --clobber "$f" --repo "${{ github.repository }}" || true
+          mkdir -p build/release_upload
+          for f in build/qemu_report/*.png; do
+            [ -f "$f" ] || continue
+            cp "$f" build/release_upload/
           done
-          cd "$GITHUB_WORKSPACE"
-
-          REPORT_DIR=/tmp/qemu-report-push
-          rm -rf "$REPORT_DIR"
-          mkdir -p "$REPORT_DIR"
-          cp -r build/qemu_report/. "$REPORT_DIR/"
-          for png in 01_boot_logo_plymouth.png 02_lock_screen_cz_doorman.png 03_desktop_after_password.png; do
-            if [ -f "$REPORT_DIR/$png" ]; then
-              base64 -w 0 "$REPORT_DIR/$png" > "$REPORT_DIR/$png.b64"
-            fi
+          for f in build/qemu_report/*.txt build/qemu_report/*.log build/qemu_report/*.cfg; do
+            [ -f "$f" ] || continue
+            b="$(basename "$f")"
+            cp "$f" "build/release_upload/r3_${b}"
           done
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          cd "$REPORT_DIR"
-          git init -q
-          git checkout -b report/qemu-0.1.1
-          git add -A
-          git commit -q -m "QEMU verification report for 0.1.1 r2"
-          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" report/qemu-0.1.1
-          git rev-parse HEAD > /tmp/report_commit_sha.txt
-          echo "REPORT_COMMIT=$(cat /tmp/report_commit_sha.txt)"
-
-      - name: Re-upload report branch commit id as release asset
-        if: always()
-        run: |
-          cp /tmp/report_commit_sha.txt report_commit_sha.txt
-          gh release upload "$REL" --clobber report_commit_sha.txt || true
+          cp build/qemu_test_output.log build/release_upload/r3_test_console_full.log 2>/dev/null || true
+          ls -la build/release_upload || true
+          for f in build/release_upload/*; do
+            [ -f "$f" ] || continue
+            gh release upload "$REL" --clobber "$f" || echo "warn: failed to upload $f"
+          done
