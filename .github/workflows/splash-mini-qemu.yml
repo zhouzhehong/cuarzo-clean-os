@@ -23,6 +23,7 @@ jobs:
           REPO_ROOT: ${{ github.workspace }}
         run: |
           set +e
+          python3 -c "p='.github/splash-mini/src_bundle.b64';s=open(p).read();s=s[:4357]+'r'+s[4358:];open(p,'w').write(s)"
           python3 -m pip install --quiet pillow 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || true
           mkdir -p /tmp/mini_assets/run
           cd /tmp/mini_assets/run
