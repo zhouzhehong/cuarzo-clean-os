@@ -46,7 +46,7 @@ fn log(msg: &str) {
 fn sanitize_cmdline_value(val: &str) -> String {
     let mut params: Vec<&str> = val
         .split_whitespace()
-        .filter(|p| *p != "nomodeset" && *p != "quiet" && *p != "splash" && !p.starts_with("resume=") )
+        .filter(|p| *p != "nomodeset" && *p != "quiet" && *p != "splash" && !p.starts_with("resume="))
         .collect();
     params.push("quiet");
     params.push("splash");
@@ -112,11 +112,14 @@ fn write_file(path: &str, content: &str, mode: u32) -> Result<(), String> {
     if let Some(parent) = p.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建目录 {:?} 失败: {}", parent, e))?;
     }
+    // 写临时文件后 rename，避免半路写坏系统配置
     let tmp = p.with_extension(format!("cuarzo_tmp_{}", now_ts()));
     fs::write(&tmp, content).map_err(|e| format!("写入临时文件 {:?} 失败: {}", tmp, e))?;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))
         .map_err(|e| format!("设置权限 {:?} 失败: {}", tmp, e))?;
+    // rename 不跨设备；同目录 rename 始终原子
     fs::rename(&tmp, p).map_err(|e| {
+        // 兼容跨设备或权限场景兜底
         let _ = fs::write(p, content);
         let _ = fs::set_permissions(p, fs::Permissions::from_mode(mode));
         let _ = fs::remove_file(&tmp);
@@ -142,6 +145,7 @@ fn backup_file(src: &str, dst_dir: &Path) {
 }
 
 fn detect_main_user() -> String {
+    // 读取 /etc/passwd 找 uid 在 [1000, 65534) 之间且 shell 合法的普通用户
     let txt = read_to_string_opt("/etc/passwd");
     for line in txt.lines() {
         let parts: Vec<&str> = line.split(':').collect();
@@ -179,7 +183,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("Cuarzo Clean OS 增量补丁安装器 v{}", VERSION);
-        println!("用法: sudo sh Cuarzo-0.1.1-boot-patch.run [--mode lock|prompt]");
+        println!("用法: sudo sh Cuarzo-Clean-OS-0.1.1.patch.run [-- --mode lock|prompt]");
         println!("  --mode lock    (默认) 开机自动进会话并立即拉起 Cuarzo 原生锁屏密码框");
         println!("  --mode prompt  使用 tuigreet 文字登录框（已修复文字不可见问题）");
         return;
@@ -226,6 +230,7 @@ fn main() {
 }
 
 fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(), String> {
+    // ---------- 0. 前置安全检查 ----------
     let (_, uid) = run_cmd_raw("id", &["-u"], &[]).map_err(|e| format!("无法检查 uid: {}", e))?;
     if uid.trim() != "0" {
         return Err("请使用 root 权限运行本补丁，例如: sudo sh Cuarzo-0.1.1-补丁.run".to_string());
@@ -264,10 +269,13 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
         "/etc/greetd/config.toml",
         "/etc/initramfs-tools/modules",
         "/etc/locale.gen",
+        "/etc/calamares/modules/packages.conf",
+        "/etc/calamares/modules/users.conf",
     ] {
         backup_file(f, &backup_dir);
     }
 
+    // ---------- 2. 离线安装基础 Debian 包 ----------
     log("\n[2/8] 离线安装图形开机动画组件与系统基础工具（无需联网）...");
     let deb_dir = payload.join("debs");
     let mut deb_paths: Vec<String> = Vec::new();
@@ -294,16 +302,24 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
         run_checked("离线依赖重试安装", "apt-get", &apt_args, &envs).map_err(|e2| format!("{}\n首次错误：{}", e2, e))?;
     }
 
-    for bin in ["/usr/bin/mkfs.fat", "/usr/sbin/plymouthd", "/usr/sbin/plymouth-set-default-theme", "/usr/bin/lsinitramfs"] {
-        if !Path::new(bin).exists() {
-            return Err(format!("依赖安装后未找到必需程序 {}，补丁终止。", bin));
+    // 验证基础工具到位
+    for group in [
+        &["/usr/sbin/mkfs.fat", "/usr/bin/mkfs.fat"][..],
+        &["/usr/sbin/plymouthd", "/usr/bin/plymouthd", "/usr/libexec/plymouthd"][..],
+        &["/usr/sbin/plymouth-set-default-theme", "/usr/bin/plymouth-set-default-theme"][..],
+        &["/usr/bin/lsinitramfs", "/usr/sbin/lsinitramfs"][..],
+    ] {
+        if !group.iter().any(|p| Path::new(p).exists()) {
+            return Err(format!("依赖安装后未找到必需程序 {:?}，补丁终止。", group));
         }
     }
+    // 检查 e2fsprogs 的 mkfs.ext4（可能位于 /usr/sbin 或 /sbin）
     let mkfs_ext4 = Path::new("/usr/sbin/mkfs.ext4").exists() || Path::new("/sbin/mkfs.ext4").exists();
     if !mkfs_ext4 {
         return Err("安装后未找到 mkfs.ext4，请把日志发给作者。".to_string());
     }
 
+    // ---------- 3. Locale 与系统名称 ----------
     log("\n[3/8] 配置中英文语言环境（保留中文默认，同时备妥英文 locale 供第二阶段切换）...");
     let locale_gen = read_to_string_opt("/etc/locale.gen");
     let mut new_lg = String::new();
@@ -333,52 +349,56 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
         let _ = symlink("../usr/lib/os-release", etc_os);
     }
 
-    log("\n[5/8] 部署开机动画（黑底 + 白色 Logo + 细进度条）...");
-    let theme_dir = "/usr/share/plymouth/themes/cuarzo-boot";
+    // ---------- 5. 部署 Plymouth 开机动画与登录器 ----------
+    log("\n[5/8] 部署开机动画（黑底 + 白色 Logo + 细进度条，主题名 cuarzo）...");
+    // 清理早期 r5/r6 构建可能留下的目录名与文件名不一致的旧目录，避免 hook 回退 text 主题
+    let legacy_theme = Path::new("/usr/share/plymouth/themes/cuarzo-boot");
+    if legacy_theme.exists() {
+        let _ = fs::remove_dir_all(legacy_theme);
+    }
+    let theme_dir = "/usr/share/plymouth/themes/cuarzo";
     fs::create_dir_all(theme_dir).map_err(|e| format!("无法创建主题目录: {}", e))?;
-    for name in ["logo.png", "track.png", "fill.png"] {
-        let src = payload.join("theme").join(name);
-        fs::copy(&src, Path::new(theme_dir).join(name))
-            .map_err(|e| format!("复制 {} 失败: {}", src.display(), e))?;
-    }
-    for name in ["cuarzo.plymouth", "cuarzo.script"] {
+    for name in ["logo.png", "track.png", "fill.png", "cuarzo.plymouth", "cuarzo.script"] {
         let src = payload.join("theme").join(name);
         fs::copy(&src, Path::new(theme_dir).join(name))
             .map_err(|e| format!("复制 {} 失败: {}", src.display(), e))?;
     }
 
-    run_checked(
-        "注册 Plymouth 主题",
-        "update-alternatives",
-        &[
-            "--install",
-            "/usr/share/plymouth/themes/default.plymouth",
-            "default.plymouth",
-            "/usr/share/plymouth/themes/cuarzo-boot/cuarzo.plymouth",
-            "200",
-        ],
-        &[],
-    )?;
-    run_checked(
-        "设为默认开机主题",
-        "update-alternatives",
-        &[
-            "--set",
-            "default.plymouth",
-            "/usr/share/plymouth/themes/cuarzo-boot/cuarzo.plymouth",
-        ],
-        &[],
-    )?;
-
-    let modules_file = "/etc/initramfs-tools/modules";
-    let mut mods_txt = read_to_string_opt(modules_file);
-    if !mods_txt.lines().any(|l| l.trim() == "i915") {
-        if !mods_txt.ends_with('\n') && !mods_txt.is_empty() {
-            mods_txt.push('\n');
+    let mut theme_set = false;
+    if Path::new("/usr/sbin/plymouth-set-default-theme").exists() {
+        match run_checked("设为默认开机主题 (plymouth-set-default-theme)", "/usr/sbin/plymouth-set-default-theme", &["cuarzo"], &envs) {
+            Ok(()) => theme_set = true,
+            Err(e) => log(&format!("plymouth-set-default-theme 返回非零，使用手动配置兜底: {}", e)),
         }
-        mods_txt.push_str("i915\n");
     }
-    write_file(modules_file, &mods_txt, 0o644)?;
+    // 双保险：显式确保 default.plymouth alternatives 与 /etc/plymouth/plymouthd.conf 的 [Daemon] Theme=cuarzo
+    let _ = run_checked(
+        "同步 default.plymouth alternatives",
+        "update-alternatives",
+        &["--set", "/usr/share/plymouth/themes/default.plymouth", "/usr/share/plymouth/themes/cuarzo/cuarzo.plymouth"],
+        &[],
+    );
+    if !theme_set || !read_to_string_opt("/etc/plymouth/plymouthd.conf").contains("Theme=cuarzo") {
+        let mut conf = read_to_string_opt("/etc/plymouth/plymouthd.conf");
+        if conf.contains("Theme=") {
+            let mut out = String::new();
+            for ln in conf.lines() {
+                if ln.trim_start().starts_with("Theme=") {
+                    out.push_str("Theme=cuarzo\n");
+                } else {
+                    out.push_str(ln);
+                    out.push('\n');
+                }
+            }
+            conf = out;
+        } else if conf.contains("[Daemon]") {
+            conf = conf.replace("[Daemon]", "[Daemon]\nTheme=cuarzo");
+        } else {
+            conf = format!("[Daemon]\nTheme=cuarzo\n{}", conf);
+        }
+        write_file("/etc/plymouth/plymouthd.conf", &conf, 0o644)?;
+    }
+    log(&format!("/etc/plymouth/plymouthd.conf 内容确认: {}", read_to_string_opt("/etc/plymouth/plymouthd.conf").trim().replace('\n', " | ")));
 
     log("\n[6/8] 配置密码登录界面（Cuarzo 原生锁屏密码）...");
     for name in ["cuarzo-autologin-session", "cuarzo-login-mode"] {
@@ -387,8 +407,17 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
         fs::copy(&src, &dst).map_err(|e| format!("安装 {} 失败: {}", dst, e))?;
         fs::set_permissions(&dst, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
     }
+    // 准备 PAM 服务名（不修改系统原 login 配置，仅在缺少 cz-doorman 时创建最小 include）
     if !Path::new("/etc/pam.d/cz-doorman").exists() {
         write_file("/etc/pam.d/cz-doorman", "auth include login\naccount include login\nsession include login\n", 0o644)?;
+    }
+    // 确保 PAM 密码校验辅助程序与 sudo 的 SUID 位正确（cz-doorman-lock 以普通用户身份调用 PAM 需要它）
+    for suid_bin in ["/usr/sbin/unix_chkpwd", "/usr/bin/sudo"] {
+        if Path::new(suid_bin).exists() {
+            if let Err(e) = fs::set_permissions(suid_bin, fs::Permissions::from_mode(0o4755)) {
+                log(&format!("警告：设置 {} SUID 位失败: {}", suid_bin, e));
+            }
+        }
     }
 
     let user_name = detect_main_user();
@@ -396,6 +425,7 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
     write_greetd_config(lock_mode, &user_name)?;
     let _ = run_checked("确保 greetd 开机启动", "systemctl", &["enable", "greetd.service"], &[]);
 
+    // ---------- 7. 安装新内核 ----------
     log(&format!("\n[7/8] 安装新内核 {}（修复触控板驱动 + 文字控制台，同时保留旧内核）...", KERNEL_VER));
     let kdeb = payload.join("kernel/linux-image-7.4.0-cuarzo2_0.1.1-1_amd64.deb");
     if !kdeb.exists() {
@@ -420,10 +450,12 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
         return Err(format!("内核安装后未找到 {}，请勿重启并反馈日志！", vmlinuz));
     }
 
+    // 禁止 initramfs 在启动时尝试从已不存在的 swap 分区恢复休眠镜像（不影响合盖内存睡眠）
     log("配置 initramfs 禁止失效的休眠恢复参数（RESUME=none，保留合盖内存睡眠）...");
     let _ = fs::create_dir_all("/etc/initramfs-tools/conf.d");
     write_file("/etc/initramfs-tools/conf.d/resume", "RESUME=none\n", 0o644)?;
 
+    // 确保新内核 initramfs 重新生成（把新装的 Plymouth 主题、显卡模块全部打进去）
     run_checked(
         "生成新内核 initramfs",
         "update-initramfs",
@@ -431,20 +463,24 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
         &envs,
     )?;
 
+    // 检查 initramfs 内容：必须含 i915、plymouthd、script.so 以及 cuarzo 白苹果主题与图片
     let (_, lsinit) = run_cmd_raw("lsinitramfs", &[&format!("/boot/initrd.img-{}", KERNEL_VER)], &[])
         .map_err(|e| format!("无法检查 initramfs 内容: {}", e))?;
     let has_i915 = lsinit.lines().any(|l| l.contains("i915") && l.ends_with(".ko"));
-    let has_plymouth = lsinit.to_lowercase().contains("plymouth");
-    log(&format!("initramfs 检查: 包含 i915 显卡驱动 = {}, 包含 plymouth 开机动画 = {}", has_i915, has_plymouth));
-    if !has_i915 {
-        log("警告：initramfs 中未检索到 i915.ko（部分定制 initramfs 会省略模块后缀差异），继续但请注意。");
-    }
-    if !has_plymouth {
-        log("警告：initramfs 中未检索到 plymouth，尝试重新更新...");
-        let _ = run_checked("重新生成 initramfs", "update-initramfs", &["-u", "-k", KERNEL_VER], &envs);
+    let has_plyd = lsinit.lines().any(|l| l.ends_with("sbin/plymouthd") || l.ends_with("bin/plymouthd"));
+    let has_script_plugin = lsinit.lines().any(|l| l.ends_with("plymouth/script.so"));
+    let has_cuarzo_theme = lsinit.lines().any(|l| l.ends_with("themes/cuarzo/cuarzo.plymouth"));
+    let has_cuarzo_logo = lsinit.lines().any(|l| l.ends_with("themes/cuarzo/logo.png"));
+    log(&format!("initramfs 检查: i915={} plymouthd={} script.so={} cuarzo.plymouth={} logo.png={}",
+        has_i915, has_plyd, has_script_plugin, has_cuarzo_theme, has_cuarzo_logo));
+
+    // 旧回退内核的 initramfs 也同步打入 cuarzo 白苹果主题（保证万一回退旧内核也有开机动画）
+    if Path::new("/boot/initrd.img-7.4.0-cuarzo").exists() {
+        let _ = run_checked("同步旧内核 initramfs 开机动画", "update-initramfs", &["-u", "-k", "7.4.0-cuarzo"], &envs);
     }
 
-    log("更新 GRUB 引导配置（平时 3 秒静默进入 Logo 动画，按 Esc 可随时唤出菜单选旧内核）...");
+    // GRUB 配置：保留原 preempt=full / resume 参数，去掉 nomodeset，加入 quiet splash
+    log("更新 GRUB 引导配置（平时黑屏 3 秒静默进入 Logo 动画，按 Esc 可随时唤出菜单选旧内核）...");
     let grub_def = read_to_string_opt("/etc/default/grub");
     let mut grub_lines = Vec::new();
     let mut found_cmdline = false;
@@ -467,6 +503,7 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
         "# Generated by Cuarzo patch {}\nGRUB_DISTRIBUTOR=\"Cuarzo Clean OS\"\nGRUB_TIMEOUT_STYLE=hidden\nGRUB_TIMEOUT=3\nGRUB_DISABLE_OS_PROBER=false\n",
         VERSION
     );
+    // 清理 /etc/default/grub.d/ 下可能由安装器写入的 resume= 参数（避免 update-grub 再次带上失效 UUID）
     if let Ok(entries) = fs::read_dir("/etc/default/grub.d") {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -501,12 +538,14 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
 
     let grub_cfg = read_to_string_opt("/boot/grub/grub.cfg");
     let has_new_kernel_entry = grub_cfg.contains(KERNEL_VER);
+    // 检查旧内核仍在（默认 GRUB 可能允许非 menu 项存在，只要文件在 /boot 就行，但最好确认菜单项）
     let has_old_entry = grub_cfg.contains("7.4.0-cuarzo");
     log(&format!("GRUB 菜单检查: 新内核项存在 = {}, 旧内核回退项存在 = {}", has_new_kernel_entry, has_old_entry));
     if !has_new_kernel_entry {
         return Err("/boot/grub/grub.cfg 中未找到新内核启动项！已停止后续操作，请把日志发给作者。".to_string());
     }
 
+    // 更新 initramfs 所有内核以确保旧内核启动时也能读盘（顺带加上模块不会破坏旧内核）
     log("\n[8/8] 最终状态检查...");
     let (_, dpkg_ply) = run_cmd_raw("dpkg", &["-s", "plymouth"], &[]).unwrap_or((1, String::new()));
     let (_, dpkg_dos) = run_cmd_raw("dpkg", &["-s", "dosfstools"], &[]).unwrap_or((1, String::new()));

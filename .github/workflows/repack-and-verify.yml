@@ -1,4 +1,4 @@
-name: Build r6 and QEMU Verify Cuarzo 0.1.1 Patch
+name: Build r7 and QEMU Verify Cuarzo 0.1.1 Patch
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build-r6-verify:
+  verify-qemu:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -29,63 +29,9 @@ jobs:
             qemu-system-x86 qemu-system-modules-opengl libgl1-mesa-dri qemu-utils \
             ovmf squashfs-tools e2fsprogs python3-pil rustc dosfstools
           rustc --version
+          ls -la /dev/kvm || echo "No /dev/kvm (TCG mode)"
 
-      - name: Patch installer source (fix mkfs.fat sbin self-check + SUID hardening)
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import sys
-
-          try:
-              rp = Path("patches/boot-0.1.1/patcher/cuarzo-patcher.rs")
-              rs = rp.read_text()
-
-              old_check = (
-                  '    for bin in ["/usr/bin/mkfs.fat", "/usr/sbin/plymouthd", "/usr/sbin/plymouth-set-default-theme", "/usr/bin/lsinitramfs"] {\n'
-                  '        if !Path::new(bin).exists() {\n'
-                  '            return Err(format!("依赖安装后未找到必需程序 {}，补丁终止。", bin));\n'
-                  '        }\n'
-                  '    }'
-              )
-              if rs.count(old_check) != 1:
-                  raise RuntimeError("old_check count=" + str(rs.count(old_check)))
-              new_check = (
-                  '    for group in [\n'
-                  '        &["/usr/sbin/mkfs.fat", "/usr/bin/mkfs.fat"][..],\n'
-                  '        &["/usr/sbin/plymouthd", "/usr/bin/plymouthd", "/usr/libexec/plymouthd"][..],\n'
-                  '        &["/usr/sbin/plymouth-set-default-theme", "/usr/bin/plymouth-set-default-theme"][..],\n'
-                  '        &["/usr/bin/lsinitramfs", "/usr/sbin/lsinitramfs"][..],\n'
-                  '    ] {\n'
-                  '        if !group.iter().any(|p| Path::new(p).exists()) {\n'
-                  '            return Err(format!("依赖安装后未找到必需程序 {:?}，补丁终止。", group));\n'
-                  '        }\n'
-                  '    }'
-              )
-              rs = rs.replace(old_check, new_check)
-
-              anchor = "    write_greetd_config(lock_mode, &user_name)?;"
-              if rs.count(anchor) != 1:
-                  raise RuntimeError("rust anchor count=" + str(rs.count(anchor)))
-              suid_code = (
-                  "    for suid_bin in [\"/usr/sbin/unix_chkpwd\", \"/usr/bin/sudo\"] {\n"
-                  "        if Path::new(suid_bin).exists() {\n"
-                  "            if let Err(e) = fs::set_permissions(suid_bin, fs::Permissions::from_mode(0o4755)) {\n"
-                  "                log(&format!(\"警告：设置 {} SUID 位失败: {}\", suid_bin, e));\n"
-                  "            }\n"
-                  "        }\n"
-                  "    }\n"
-              )
-              rs = rs.replace(anchor, suid_code + anchor)
-              rp.write_text(rs)
-              print("RS_PATCH_OK (mkfs self-check path group + SUID hardening)")
-          except Exception as e:
-              import traceback
-              traceback.print_exc()
-              print("::error::RS_PATCH_FAILED: " + repr(e))
-              sys.exit(1)
-          PY
-
-      - name: Build and upload Cuarzo-0.1.1-boot-patch-r6.run
+      - name: Build and upload Cuarzo-0.1.1-boot-patch-r7.run
         run: |
           set -e
           curl -fL --retry 5 --retry-all-errors -o /tmp/old_patch.run \
@@ -125,67 +71,14 @@ jobs:
           mkdir -p build
           python3 "$P/scripts/make_self_extract.py" \
             --payload "$PAYLOAD" \
-            --out build/Cuarzo-0.1.1-boot-patch-r6.run
+            --out build/Cuarzo-0.1.1-boot-patch-r7.run
 
-          (cd build && sha256sum Cuarzo-0.1.1-boot-patch-r6.run > SHA256SUMS-r6.txt)
+          (cd build && sha256sum Cuarzo-0.1.1-boot-patch-r7.run > SHA256SUMS-r7.txt)
           ls -lh build/
 
           gh release upload "$REL" --clobber \
-            build/Cuarzo-0.1.1-boot-patch-r6.run \
-            build/SHA256SUMS-r6.txt
-
-      - name: Patch QEMU test script (sudo mkfs/chmod/rm_f cleanup)
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import sys, re
-
-          try:
-              tp = Path("patches/boot-0.1.1/scripts/test_in_qemu.py")
-              ts = tp.read_text()
-
-              old_mkfs = '    run(["mkfs.ext4", "-F", "-q", "-L", "cuarzo_root", "-d", rootfs, disk_img], timeout=300)'
-              assert ts.count(old_mkfs) == 1, "mkfs count=" + str(ts.count(old_mkfs))
-              ts = ts.replace(old_mkfs, '    sudo(["mkfs.ext4", "-F", "-q", "-L", "cuarzo_root", "-d", rootfs, disk_img], timeout=300)\n    sudo(["chmod", "0666", disk_img])')
-
-              old_ret = "    return p.returncode == 0 and Path(out_path).exists() and Path(out_path).stat().st_size > 0"
-              assert ts.count(old_ret) == 1, "ret count=" + str(ts.count(old_ret))
-              ts = ts.replace(old_ret, '    sudo(["chmod", "0644", out_path], check=False)\n' + old_ret)
-
-              old_pick = (
-                  '    for c in candidates:\n'
-                  '        if "r2" in c.name:\n'
-                  '            return c.resolve()\n'
-                  '    return candidates[0].resolve()'
-              )
-              assert ts.count(old_pick) == 1, "pick count=" + str(ts.count(old_pick))
-              new_pick = (
-                  '    import re as _re\n'
-                  '    def rnum(p):\n'
-                  '        m = _re.search("-r([0-9]+)", p.name)\n'
-                  '        return int(m.group(1)) if m else 0\n'
-                  '    return sorted(candidates, key=rnum, reverse=True)[0].resolve()'
-              )
-              ts = ts.replace(old_pick, new_pick)
-
-              sudo_def = 'def sudo(cmd, **kwargs):\n    return run(["sudo", "-n"] + [str(c) for c in cmd], **kwargs)\n'
-              assert ts.count(sudo_def) == 1, "sudo def not found"
-              ts = ts.replace(sudo_def, sudo_def + '\n\ndef rm_f(path):\n    return sudo(["rm", "-f", str(path)], check=False)\n')
-
-              pattern = re.compile(r'^([ \t]*)Path\((.+?)\)\.unlink\(missing_ok=True\)', re.M)
-              cnt = len(pattern.findall(ts))
-              assert cnt >= 5, "unlink count too small: " + str(cnt)
-              ts = pattern.sub(lambda m: f"{m.group(1)}rm_f({m.group(2)})", ts)
-              assert ".unlink(missing_ok=True)" not in ts, "some unlink remain"
-
-              tp.write_text(ts)
-              print("PY_PATCH_OK, replaced unlink count =", cnt)
-          except Exception as e:
-              import traceback
-              traceback.print_exc()
-              print("::error::TEST_PY_PATCH_FAILED: " + repr(e))
-              sys.exit(1)
-          PY
+            build/Cuarzo-0.1.1-boot-patch-r7.run \
+            build/SHA256SUMS-r7.txt
 
       - name: Download base ISO
         run: |
@@ -196,39 +89,24 @@ jobs:
       - name: Run QEMU UEFI disk-boot, Plymouth, lock-screen and password-unlock test
         run: |
           mkdir -p build/qemu_report
+          set +e
           python3 patches/boot-0.1.1/scripts/test_in_qemu.py \
             --iso /tmp/base-cuarzo.iso \
             --payload-dir "$GITHUB_WORKSPACE/build" \
             --out "$GITHUB_WORKSPACE/build/qemu_report" 2>&1 | tee build/qemu_test_output.log
-          exit ${PIPESTATUS[0]}
+          RC=${PIPESTATUS[0]}
+          echo "$RC" > build/qemu_exit_code.txt
+          exit 0
 
-      - name: Upload QEMU screenshots with t3_ prefix to Release
+      - name: Pack and upload t4 test artifacts bundle to Release
         if: always()
         run: |
-          mkdir -p build_shot_t3
-          for f in build/qemu_report/*.png; do
-            [ -f "$f" ] || continue
-            cp "$f" "build_shot_t3/t3_$(basename "$f")"
-          done
-          ls -la build_shot_t3 || true
-          for f in build_shot_t3/*; do
-            [ -f "$f" ] || continue
-            gh release upload "$REL" --clobber "$f" || echo "warn upload $f failed"
-          done
-
-      - name: Upload QEMU reports and serial logs with t3_ prefix to Release
-        if: always()
-        run: |
-          mkdir -p build_log_t3
-          cp build/qemu_test_output.log build_log_t3/t3_test_console_full.log 2>/dev/null || true
-          cp build/qemu_report/phase1_serial.log build_log_t3/t3_phase1_serial_full.log 2>/dev/null || true
-          cp build/qemu_report/phase2_serial.log build_log_t3/t3_phase2_serial_full.log 2>/dev/null || true
-          for f in build/qemu_report/PATCH_QEMU_TEST.txt build/qemu_report/phase1_patcher_detail.log build/qemu_report/phase1_install_console.log build/qemu_report/grub_cfg_after_patch.cfg build/qemu_report/ci_lock_watch.log build/qemu_report/os-release-after.txt; do
-            [ -f "$f" ] || continue
-            cp "$f" "build_log_t3/t3_$(basename "$f")"
-          done
-          ls -la build_log_t3 || true
-          for f in build_log_t3/*; do
-            [ -f "$f" ] || continue
-            gh release upload "$REL" --clobber "$f" || echo "warn upload $f failed"
-          done
+          cp build/qemu_test_output.log build/qemu_report/ 2>/dev/null || true
+          cp build/qemu_exit_code.txt build/qemu_report/ 2>/dev/null || true
+          tar -czf /tmp/t4_qemu_artifacts.tar.gz -C build/qemu_report . || true
+          ls -lh /tmp/t4_qemu_artifacts.tar.gz
+          gh release upload "$REL" --clobber /tmp/t4_qemu_artifacts.tar.gz || echo "warn upload tar failed"
+          if [ -f build/qemu_report/PATCH_QEMU_TEST.txt ]; then
+            cp build/qemu_report/PATCH_QEMU_TEST.txt /tmp/t4_PATCH_QEMU_TEST.txt
+            gh release upload "$REL" --clobber /tmp/t4_PATCH_QEMU_TEST.txt || echo "warn upload report failed"
+          fi

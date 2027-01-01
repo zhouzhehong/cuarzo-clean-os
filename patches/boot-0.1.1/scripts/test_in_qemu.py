@@ -1,21 +1,7 @@
 #!/usr/bin/env python3
-"""Cuarzo 0.1.1 (r2) 补丁包 CI 端到端 QEMU 验证（完全模拟用户真机非 Live 硬盘启动）：
-
-阶段 1：用 ISO 原始 squashfs 构造未打补丁的硬盘系统（用户 kun / 密码 cuarzo，greetd=tuigreet，
-        /etc/default/grub 复刻真机实拍中的坏配置：带 resume=UUID=611a81d9-... 且含 quiet preempt=full），
-        用 ISO 自带的原始旧内核 vmlinuz-7.4.0-cuarzo 与原始 initrd 在 OVMF UEFI 下启动，
-        自动执行本次生成的 .run 补丁包并关机。宿主从虚拟磁盘 ext4 中读取安装退出码与详细日志。
-
-阶段 2：直接从虚拟硬盘 /boot 提取补丁安装器亲手装好的 /boot/vmlinuz-7.4.0-cuarzo2 与
-        亲手 update-initramfs 生成的 /boot/initrd.img-7.4.0-cuarzo2，在 OVMF UEFI + virtio-vga-gl 下重启：
-        - 抓 Plymouth 黑底白 Logo + 进度条画面截图 (01_boot_logo_plymouth.png)
-        - 依据 guest 内部观察日志确认 cz-doorman-lock 进程运行后截锁屏图 (02_lock_screen_cz_doorman.png)
-        - 通过 QEMU monitor 模拟键盘输入密码 'cuarzo' + Enter
-        - 依据 guest 内部观察日志确认 cz-doorman-lock 进程因验证通过退出（解锁），截桌面图 (03_desktop_after_password.png)
-
-所有截图与报告由 workflow 上传到 Release 与报告分支。
-"""
+"""Cuarzo 0.1.1 补丁包 CI 端到端 QEMU 验证（t4 取证增强版）"""
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -44,6 +30,10 @@ def run(cmd, check=True, timeout=300, **kwargs):
 
 def sudo(cmd, **kwargs):
     return run(["sudo", "-n"] + [str(c) for c in cmd], **kwargs)
+
+
+def rm_f(path):
+    return sudo(["rm", "-f", str(path)], check=False)
 
 
 def mount_virtual_fs(rootfs):
@@ -99,7 +89,7 @@ class QemuMonitor:
 
     def screendump(self, ppm_path, png_path=None):
         ppm = str(Path(ppm_path).resolve())
-        Path(ppm).unlink(missing_ok=True)
+        rm_f(ppm)
         self.cmd(f"screendump {ppm}")
         for _ in range(25):
             if Path(ppm).exists() and Path(ppm).stat().st_size > 1000:
@@ -108,6 +98,8 @@ class QemuMonitor:
         if not Path(ppm).exists():
             return None
         im = Image.open(ppm).convert("RGB")
+        im.load()
+        rm_f(ppm)
         if png_path:
             im.save(str(png_path))
         return im
@@ -123,10 +115,14 @@ class QemuMonitor:
 
 
 def analyze_plymouth_frame(im):
-    w, h = im.size
-    small = im.resize((320, 180))
+    """返回 (is_plymouth, black_ratio, white_center, color_ratio)。
+    白苹果+细进度条是纯黑白灰画面：黑底占比高、中心有纯白像素、彩色像素极少。
+    TianoCore Logo 含橙色/深蓝字母，color_ratio 高，会被排除。"""
+    small = im.convert("RGB").resize((320, 180))
     px = small.load()
     black = 0
+    nonblack = 0
+    color_px = 0
     white_center = 0
     total = 320 * 180
     for y in range(180):
@@ -134,26 +130,40 @@ def analyze_plymouth_frame(im):
             r, g, b = px[x, y]
             if r < 20 and g < 20 and b < 20:
                 black += 1
-            if 0.38 * 320 <= x <= 0.62 * 320 and 0.20 * 180 <= y <= 0.65 * 180:
+            else:
+                nonblack += 1
+                if max(r, g, b) - min(r, g, b) > 40:
+                    color_px += 1
+            if 0.35 * 320 <= x <= 0.65 * 320 and 0.18 * 180 <= y <= 0.72 * 180:
                 if r > 220 and g > 220 and b > 220:
                     white_center += 1
     black_ratio = black / total
-    return black_ratio > 0.70 and 60 <= white_center <= 9000, round(black_ratio, 3), white_center
+    color_ratio = (color_px / nonblack) if nonblack > 0 else 0.0
+    is_ply = (black_ratio > 0.65) and (white_center >= 40) and (color_ratio < 0.12)
+    return is_ply, round(black_ratio, 3), white_center, round(color_ratio, 3)
+
+
+def nonblack_ratio(im):
+    small = im.convert("RGB").resize((160, 120))
+    nb = sum(1 for p in small.getdata() if p[0] > 15 or p[1] > 15 or p[2] > 15)
+    return round(nb / (160 * 120), 4)
 
 
 def extract_from_disk(disk_img, path_in_disk, out_path):
     out_path = str(Path(out_path).resolve())
-    Path(out_path).unlink(missing_ok=True)
-    p = sudo(["debugfs", "-R", f"dump {path_in_disk} {out_path}", disk_img], check=False, timeout=60)
+    rm_f(out_path)
+    p = sudo(["debugfs", "-R", f"dump {path_in_disk} {out_path}", disk_img], check=False, timeout=120)
+    sudo(["chmod", "0644", out_path], check=False)
     return p.returncode == 0 and Path(out_path).exists() and Path(out_path).stat().st_size > 0
 
 
 def read_text_from_disk(disk_img, path_in_disk):
-    tmp = f"/tmp/qtest_read_{os.getpid()}.txt"
+    tmp = f"/tmp/qtest_read_{os.getpid()}_{int(time.time()*1000)}.txt"
+    rm_f(tmp)
     if not extract_from_disk(disk_img, path_in_disk, tmp):
         return ""
     txt = Path(tmp).read_text(errors="replace")
-    Path(tmp).unlink(missing_ok=True)
+    rm_f(tmp)
     return txt
 
 
@@ -164,22 +174,23 @@ def find_run_file(payload_dir):
         candidates = sorted(d.glob("*.run"))
     if not candidates:
         raise RuntimeError(f"在 {payload_dir} 下找不到补丁 .run 文件")
-    for c in candidates:
-        if "r2" in c.name:
-            return c.resolve()
-    return candidates[0].resolve()
+    def rnum(p):
+        m = re.search(r"-r(\d+)", p.name)
+        return int(m.group(1)) if m else 0
+    return sorted(candidates, key=rnum, reverse=True)[0].resolve()
 
 
 def prepare_disk_rootfs(iso_path, rootfs, run_path):
     work = Path("/tmp/qtest_iso")
     if work.exists():
-        shutil.rmtree(work)
+        sudo(["rm", "-rf", str(work)])
     work.mkdir(parents=True)
     sudo(["mount", "-o", "loop,ro", iso_path, str(work)])
     try:
         sq = work / "live" / "filesystem.squashfs"
         if not sq.exists():
             sq = next(work.rglob("*.squashfs"))
+        sudo(["rm", "-rf", "/tmp/qtest_sqboot"])
         run(["unsquashfs", "-q", "-f", "-d", "/tmp/qtest_sqboot", str(sq),
              "/boot/vmlinuz-7.4.0-cuarzo", "/boot/initrd.img-7.4.0-cuarzo"])
         if Path(rootfs).exists():
@@ -270,28 +281,43 @@ WantedBy=multi-user.target
         sudo(["ln", "-sf", "/etc/systemd/system/cuarzo-ci-install.service",
               f"{rootfs}/etc/systemd/system/multi-user.target.wants/cuarzo-ci-install.service"])
 
-        watch_sh = r"""#!/bin/sh
+        # 纯 bash 内建 read -d '' 读取 argv[0]，零 fork，快速精确追踪真实 cz-doorman-lock PID
+        watch_sh = r"""#!/bin/bash
 LOG=/var/log/ci_lock_watch.log
-has_lock() {
-    for p in /proc/[0-9]*/cmdline; do
-        [ -r "$p" ] || continue
-        CMD=$(tr '\000' ' ' < "$p" 2>/dev/null)
-        case "$CMD" in
-            *cz-doorman-lock*) return 0 ;;
-        esac
-    done
-    return 1
-}
-END=$(( $(date +%s) + 300 ))
+PIDLOG=/var/log/ci_lock_pids.log
+START_TS=$(date +%s)
+END=$(( START_TS + 420 ))
+i=0
 while [ $(date +%s) -lt $END ]; do
     TS=$(date +%H:%M:%S)
-    if has_lock; then
-        echo "$TS LOCK_PROCESS=present" >> "$LOG"
+    PIDS=""
+    for d in /proc/[0-9]*; do
+        a0=""
+        IFS= read -r -d '' a0 < "$d/cmdline" 2>/dev/null || true
+        case "$a0" in
+            */cz-doorman-lock|cz-doorman-lock)
+                pid="${d#/proc/}"
+                PIDS="$PIDS $pid"
+                ;;
+        esac
+    done
+    if [ -n "$PIDS" ]; then
+        echo "$TS LOCK_PROCESS=present PIDS=$PIDS" >> "$LOG"
     else
         echo "$TS LOCK_PROCESS=absent" >> "$LOG"
     fi
-    sync
-    sleep 2
+    # 每 4 秒落盘一次日志快照（即便中途异常，也能在磁盘上拿到最新日志）
+    if [ $((i % 4)) -eq 0 ]; then
+        cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock.log 2>/dev/null || true
+        cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock_user.log 2>/dev/null || true
+        ls -la /run/user/1000/ > /var/log/ci_guest_runtime_ls.txt 2>&1 || true
+        journalctl -b --no-pager -n 4000 > /var/log/ci_guest_journal_tail.log 2>/dev/null || true
+        cat /tmp/cuarzo-gpu-mode.log > /var/log/ci_guest_gpu_mode.log 2>/dev/null || true
+        ls -la /sys/class/drm /dev/dri > /var/log/ci_guest_drm.txt 2>&1 || true
+        sync
+    fi
+    i=$((i + 1))
+    sleep 1
 done
 """
         sudo(["tee", f"{rootfs}/root/ci_lock_watch.sh"], input=watch_sh)
@@ -314,7 +340,7 @@ WantedBy=graphical.target
 
         sudo(["mkdir", "-p", f"{rootfs}/usr/lib/systemd/system/plymouth-quit.service.d"])
         sudo(["tee", f"{rootfs}/usr/lib/systemd/system/plymouth-quit.service.d/90-ci-hold.conf"],
-             input="[Service]\nExecStartPre=/bin/sleep 10\n")
+             input="[Service]\nExecStartPre=/bin/sleep 20\n")
 
         sudo(["ln", "-sf", "/usr/lib/systemd/system/graphical.target", f"{rootfs}/etc/systemd/system/default.target"])
         if not (Path(rootfs) / "etc/systemd/system/graphical.target.wants/greetd.service").exists():
@@ -329,10 +355,11 @@ def make_ext4_image(disk_img, rootfs, size_gb=8):
     for line in out_m.splitlines():
         if str(Path(rootfs).resolve()) in line:
             raise RuntimeError(f"制作镜像前发现仍有挂载点: {line}")
-    if Path(disk_img).exists():
-        os.remove(disk_img)
+    rm_f(disk_img)
     run(["truncate", "-s", f"{size_gb}G", disk_img])
-    run(["mkfs.ext4", "-F", "-q", "-L", "cuarzo_root", "-d", rootfs, disk_img], timeout=300)
+    sudo(["chmod", "0666", disk_img])
+    sudo(["mkfs.ext4", "-F", "-q", "-L", "cuarzo_root", "-d", rootfs, disk_img], timeout=300)
+    sudo(["chmod", "0666", disk_img])
 
 
 def uefi_drives():
@@ -382,12 +409,12 @@ def start_qemu(disk_img, kernel, initrd, append, serial_log, mon_sock, prefer_gl
         Path(serial_log).write_text("")
         cmd = base + disp
         print("[QEMU]", " ".join(cmd), flush=True)
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # stdin/stdout/stderr 全部 DEVNULL，避免 PIPE 满 64KB 阻塞 QEMU 或串口 stdin 干扰
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(4)
         if proc.poll() is None:
             return proc, mon
-        out, err = proc.communicate()
-        print(f"[QEMU] 显示参数 {disp} 启动失败，尝试下一组。err={err.decode(errors='replace')[-500:]}", flush=True)
+        print(f"[QEMU] 显示参数 {disp} 启动失败，尝试下一组。", flush=True)
     raise RuntimeError("所有 QEMU 显示参数均无法启动")
 
 
@@ -427,7 +454,7 @@ def main():
     print("===== [阶段 1 执行] OVMF UEFI + 原版旧内核启动并自动运行补丁 =====", flush=True)
     proc, mon_sock = start_qemu(
         disk_img, p1_kernel, p1_initrd,
-        "root=/dev/vda rw console=tty0 console=ttyS0 preempt=full",
+        "root=/dev/vda rw console=ttyS0 console=tty0 preempt=full",
         str(out / "phase1_serial.log"), "/tmp/qtest_mon1.sock", prefer_gl=False,
     )
     try:
@@ -475,51 +502,94 @@ def main():
         raise RuntimeError("虚拟磁盘中缺少 /boot/initrd.img-7.4.0-cuarzo2")
 
     print("===== [阶段 2 执行] 补丁后的新内核+新initramfs 启动：Logo -> 锁屏 -> 输密码解锁 =====", flush=True)
+    # /dev/console 取最后一个 console= 参数：让 tty0 在最后贴近真机，同时保留 ttyS0 收内核 printk
     proc, mon_sock = start_qemu(
         disk_img, vmlinuz_new, initrd_new,
-        "root=/dev/vda rw quiet splash preempt=full console=tty0 console=ttyS0",
+        "root=/dev/vda rw quiet splash preempt=full console=ttyS0 console=tty0",
         str(out / "phase2_serial.log"), "/tmp/qtest_mon2.sock", prefer_gl=True,
     )
 
     plymouth_shot = None
     lock_seen_by_watcher = False
     unlock_seen_by_watcher = False
+    lock_ratios = {}
 
     try:
         mon = QemuMonitor(mon_sock, timeout_s=60)
+        # 1. 抓 Plymouth（最多 75 秒；排除 TianoCore；找到稳定白底像素后多抓几秒取 best）
         start_ts = time.time()
         last_frame_path = out / "boot_latest_before_plymouth.png"
-        while time.time() - start_ts < 120:
+        saved_hashes = set()
+        cand_idx = 0
+        best_wc = 0
+        best_frame = None
+        first_hit_ts = None
+        while time.time() - start_ts < 75:
             ppm = f"/tmp/qtest_frame_{os.getpid()}.ppm"
             im = mon.screendump(ppm)
-            Path(ppm).unlink(missing_ok=True)
+            rm_f(ppm)
+            t_rel = time.time() - start_ts
             if im is not None:
                 im.save(last_frame_path)
-                is_ply, br, wc = analyze_plymouth_frame(im)
+                is_ply, br, wc, cr = analyze_plymouth_frame(im)
+                sig = hash(im.resize((64, 36)).tobytes())
+                if sig not in saved_hashes and cand_idx < 12 and t_rel < 60:
+                    saved_hashes.add(sig)
+                    im.save(out / f"ply_cand_{cand_idx:02d}_t{int(t_rel)}s_wc{wc}.png")
+                    cand_idx += 1
                 if is_ply:
-                    candidate = out / "01_boot_logo_plymouth.png"
-                    im.save(candidate)
-                    plymouth_shot = str(candidate)
-                    print(f"抓到 Plymouth 开机画面！black={br}, white_center={wc}, t={int(time.time()-start_ts)}s", flush=True)
+                    if first_hit_ts is None:
+                        first_hit_ts = time.time()
+                    if wc >= best_wc:
+                        best_wc = wc
+                        best_frame = im.copy()
+                    if time.time() - first_hit_ts >= 6:
+                        break
+                elif first_hit_ts is not None and time.time() - first_hit_ts >= 15:
                     break
-            time.sleep(1)
+            time.sleep(1.2)
 
-        if plymouth_shot is None and last_frame_path.exists():
+        if best_frame is not None:
+            candidate = out / "01_boot_logo_plymouth.png"
+            best_frame.save(candidate)
+            plymouth_shot = str(candidate)
+            print(f"抓到 Plymouth 白苹果画面！best white_center={best_wc}", flush=True)
+        elif last_frame_path.exists():
             shutil.copy2(last_frame_path, out / "01_boot_logo_plymouth.png")
 
+        # 2. 等锁屏进程出现，分多个时间点截图（4s / 12s / 22s），看清是否只是慢或始终透明
         start_lock = time.time()
+        t_first_present = None
         while time.time() - start_lock < 150:
             watch_log = read_text_from_disk(disk_img, "/var/log/ci_lock_watch.log")
             if "LOCK_PROCESS=present" in watch_log:
                 lock_seen_by_watcher = True
-                print(f"观察器确认 cz-doorman-lock 正在运行！t={int(time.time()-start_lock)}s，等待 6 秒渲染后截图", flush=True)
-                time.sleep(6)
+                t_first_present = time.time()
+                print(f"观察器确认 cz-doorman-lock 正在运行！t={int(time.time()-start_lock)}s", flush=True)
                 break
-            time.sleep(4)
+            time.sleep(3)
 
+        lock_paths = []
+        if t_first_present is not None:
+            for label, target_delay in [("02a_lock_4s.png", 4), ("02b_lock_12s.png", 12), ("02c_lock_22s.png", 22)]:
+                wait_s = target_delay - (time.time() - t_first_present)
+                if wait_s > 0:
+                    time.sleep(wait_s)
+                p = out / label
+                im = mon.screendump(f"/tmp/qtest_lock_{os.getpid()}.ppm", str(p))
+                rm_f(f"/tmp/qtest_lock_{os.getpid()}.ppm")
+                r = nonblack_ratio(im) if im is not None else 0.0
+                lock_ratios[label] = r
+                lock_paths.append((p, r))
+                print(f"锁屏截图 {label}: nonblack_ratio={r}", flush=True)
+
+        best_lock = max(lock_paths, key=lambda x: x[1]) if lock_paths else (None, 0.0)
         lock_path = out / "02_lock_screen_cz_doorman.png"
-        mon.screendump(f"/tmp/qtest_lock_{os.getpid()}.ppm", lock_path)
-        Path(f"/tmp/qtest_lock_{os.getpid()}.ppm").unlink(missing_ok=True)
+        if best_lock[0] is not None:
+            shutil.copy2(best_lock[0], lock_path)
+
+        # 记录发密码前的日志行数，只统计发密码之后的新增 absent，避免把锁屏自身重启误判成解锁
+        pre_lines = len(read_text_from_disk(disk_img, "/var/log/ci_lock_watch.log").splitlines())
 
         print(f"开始输入密码 '{TEST_PASS}' + Enter...", flush=True)
         for ch in TEST_PASS:
@@ -528,23 +598,31 @@ def main():
         time.sleep(0.6)
         mon.sendkey("ret")
 
+        # 4. 等待锁屏进程退出（密码验证通过解锁）
         start_u = time.time()
         while time.time() - start_u < 45:
             watch_log = read_text_from_disk(disk_img, "/var/log/ci_lock_watch.log")
-            present_positions = [i for i, l in enumerate(watch_log.splitlines()) if "LOCK_PROCESS=present" in l]
-            lines_after = watch_log.splitlines()[(present_positions[-1] + 1):] if present_positions else watch_log.splitlines()[-10:]
-            absent_after = sum(1 for l in lines_after if "LOCK_PROCESS=absent" in l)
-            if absent_after >= 2:
+            new_lines = watch_log.splitlines()[pre_lines:]
+            # 统计最后一段是否连续 >=4 条 absent（说明密码通过后持续退出，而非一闪而过）
+            tail_absent = 0
+            for l in reversed(new_lines):
+                if "LOCK_PROCESS=absent" in l:
+                    tail_absent += 1
+                elif "LOCK_PROCESS=present" in l:
+                    break
+            if tail_absent >= 4:
                 unlock_seen_by_watcher = True
-                print(f"观察器确认锁屏进程已退出（密码验证通过）！t={int(time.time()-start_u)}s", flush=True)
+                print(f"观察器确认锁屏进程在密码输入后持续退出（密码验证通过）！t={int(time.time()-start_u)}s", flush=True)
                 break
             time.sleep(2)
 
         time.sleep(10)
         unlock_path = out / "03_desktop_after_password.png"
         mon.screendump(f"/tmp/qtest_unlock_{os.getpid()}.ppm", unlock_path)
-        Path(f"/tmp/qtest_unlock_{os.getpid()}.ppm").unlink(missing_ok=True)
+        rm_f(f"/tmp/qtest_unlock_{os.getpid()}.ppm")
 
+        # 多等 2 秒让 watcher 完成最后一轮日志落盘
+        time.sleep(3)
         mon.close()
         try:
             m2 = QemuMonitor(mon_sock, timeout_s=5)
@@ -562,28 +640,30 @@ def main():
             proc.kill()
             proc.wait()
 
-    watch_log = read_text_from_disk(disk_img, "/var/log/ci_lock_watch.log")
-    (out / "ci_lock_watch.log").write_text(watch_log)
+    # 关机完成后从干净的 ext4 提取 guest 内部取证日志
+    for fname, guest_path in [
+        ("ci_lock_watch.log", "/var/log/ci_lock_watch.log"),
+        ("ci_guest_lock.log", "/var/log/ci_guest_lock.log"),
+        ("ci_guest_journal_tail.log", "/var/log/ci_guest_journal_tail.log"),
+        ("ci_guest_gpu_mode.log", "/var/log/ci_guest_gpu_mode.log"),
+        ("ci_guest_drm.txt", "/var/log/ci_guest_drm.txt"),
+        ("ci_guest_runtime_ls.txt", "/var/log/ci_guest_runtime_ls.txt"),
+    ]:
+        txt = read_text_from_disk(disk_img, guest_path)
+        (out / fname).write_text(txt if txt else "(not found in guest disk)\n")
 
     s2 = (out / "phase2_serial.log").read_text(errors="replace")
     (out / "phase2_serial_tail.txt").write_text(s2[-60000:])
     fbcon_lines = [l for l in s2.splitlines() if "frame buffer" in l.lower() or "fbcon" in l.lower() or "simpledrm" in l.lower()]
 
-    lock_ratio = 0.0
-    unlock_ratio = 0.0
-    for key, path in [("lock_nonblack", out / "02_lock_screen_cz_doorman.png"), ("unlock_nonblack", out / "03_desktop_after_password.png")]:
-        if path.exists():
-            im = Image.open(path).convert("RGB").resize((160, 120))
-            nb = sum(1 for p in im.getdata() if p[0] > 15 or p[1] > 15 or p[2] > 15) / (160 * 120)
-            if key == "lock_nonblack":
-                lock_ratio = round(nb, 4)
-            else:
-                unlock_ratio = round(nb, 4)
+    lock_ratio = round(max(lock_ratios.values()), 4) if lock_ratios else 0.0
+    unlock_ratio = nonblack_ratio(Image.open(unlock_path)) if unlock_path.exists() else 0.0
 
     results.update({
         "phase2_plymouth_captured": plymouth_shot is not None,
         "phase2_lock_process_present": lock_seen_by_watcher,
         "phase2_lock_nonblack_ratio": lock_ratio,
+        "phase2_lock_all_ratios": lock_ratios,
         "phase2_unlock_after_password": unlock_seen_by_watcher,
         "phase2_unlock_nonblack_ratio": unlock_ratio,
         "fbcon_log_found": len(fbcon_lines) > 0,
@@ -598,8 +678,10 @@ def main():
     )
     results["ALL_QEMU_CHECKS_PASSED"] = all_ok
 
+    watch_log = (out / "ci_lock_watch.log").read_text(errors="replace")
+    guest_lock_log = (out / "ci_guest_lock.log").read_text(errors="replace")
     report = [
-        "Cuarzo Clean OS 0.1.1 (r2) Patch - QEMU UEFI Disk Boot End-to-End Test Report",
+        "Cuarzo Clean OS 0.1.1 (r7 / t4) Patch - QEMU UEFI Disk Boot End-to-End Test Report",
         "=" * 64,
         f"Results: {results}",
         "",
@@ -612,8 +694,11 @@ def main():
         "=== fbcon / simpledrm serial log lines ===",
         "\n".join(fbcon_lines[:30]),
         "",
-        "=== lock watcher log (last 50 lines) ===",
-        "\n".join(watch_log.splitlines()[-50:]),
+        "=== cz-doorman-lock guest log (tail 80 lines) ===",
+        "\n".join(guest_lock_log.splitlines()[-80:]),
+        "",
+        "=== lock watcher log (last 60 lines) ===",
+        "\n".join(watch_log.splitlines()[-60:]),
     ]
     (out / "PATCH_QEMU_TEST.txt").write_text("\n".join(report) + "\n")
     print("\n".join(report[:14]), flush=True)

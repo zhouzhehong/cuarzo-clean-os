@@ -4,5 +4,5 @@ Description=Cuarzo Clean OS black boot screen with white logo and thin progress 
 ModuleName=script
 
 [script]
-ImageDir=/usr/share/plymouth/themes/cuarzo-boot
-ScriptFile=/usr/share/plymouth/themes/cuarzo-boot/cuarzo.script
+ImageDir=/usr/share/plymouth/themes/cuarzo
+ScriptFile=/usr/share/plymouth/themes/cuarzo/cuarzo.script
