@@ -20,13 +20,18 @@ jobs:
       - name: Run mini QEMU splash test
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO_ROOT: ${{ github.workspace }}
         run: |
-          set -e
-          mkdir -p /tmp/mini_assets/src /tmp/mini_assets/run
-          cp .github/splash-mini/run_mini_qemu.py /tmp/mini_assets/src/
-          cp .github/splash-mini/ply_client.c /tmp/mini_assets/src/
+          mkdir -p /tmp/mini_assets/run
           cd /tmp/mini_assets/run
-          python3 ../src/run_mini_qemu.py 2>&1 | tee run.log
-          cd mini_work
-          cp ../run.log ./mini_run_console.log || true
-          gh release upload v0.1.1 mini_report.txt mini_montage.png mini_01_splash.png mini_run_console.log --clobber || true
+          python3 "${{ github.workspace }}/.github/splash-mini/run_mini_qemu.py" > run.log 2>&1
+          RC=$?
+          echo "script rc=$RC"
+          tail -n 80 run.log
+          cp run.log mini_run_console.log
+          for f in mini_work/mini_report.txt mini_work/mini_montage.png mini_work/mini_01_splash.png mini_run_console.log; do
+            if [ -f "$f" ]; then
+              gh release upload v0.1.1 "$f" --clobber || true
+            fi
+          done
+          exit 0

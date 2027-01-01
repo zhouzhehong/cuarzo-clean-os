@@ -1,67 +1,112 @@
 #!/usr/bin/env python3
-import os, stat, subprocess, time, socket, shutil, gzip, tarfile, io
+import os, stat, subprocess, time, socket, shutil, gzip, tarfile, io, base64
 from pathlib import Path
 from PIL import Image, ImageDraw
 
-work = Path(os.getcwd()) / "mini_work"
+repo_root = Path(os.environ.get("REPO_ROOT", ".")).resolve()
+work = Path("/tmp/mini_assets/run/mini_work")
+if work.exists():
+    shutil.rmtree(work)
 work.mkdir(parents=True, exist_ok=True)
 os.chdir(work)
-
-R1_CDN = "https://p9-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/da2d156b22ba4133a31a1ee1df023161.run?lk3s=8e244e95&rcl=202701011349587E561646CC8ABF7FDF50&rrcfp=f512b60b&x-expires=1800079723&x-signature=nMKCleLNp4l5P7BJkrE%2F3EMLTQo%3D"
 
 def run(cmd, check=True):
     print("+", " ".join(str(c) for c in cmd), flush=True)
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.stdout:
-        print(r.stdout[-2000:], flush=True)
+        print(r.stdout[-3000:], flush=True)
     if r.stderr:
-        print(r.stderr[-2000:], flush=True)
+        print(r.stderr[-3000:], flush=True)
     if check and r.returncode != 0:
         raise RuntimeError(f"cmd failed rc={r.returncode}: {cmd}")
     return r
 
-def extract_self_extract_run(path, dest):
-    data = Path(path).read_bytes()
-    pos = data.find(b"\x1f\x8b\x08")
-    assert pos >= 0, "gzip header not found"
-    raw = gzip.decompress(data[pos:])
-    os.makedirs(dest, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(raw)) as tf:
-        tf.extractall(dest)
+# 0. apt deps
+run(["sudo", "apt-get", "update", "-qq"], check=False)
+run(["sudo", "apt-get", "install", "-y", "-qq", "libdrm-dev", "busybox-static"], check=False)
+busybox_src = Path("/bin/busybox")
+if not busybox_src.exists():
+    busybox_src = Path("/usr/bin/busybox")
+assert busybox_src.exists(), "busybox-static not found"
 
-# 1. Download our r1 splash patch and extract binary + assets
-run(["curl", "-L", "--retry", "3", "-o", "r1.run", R1_CDN])
-extract_self_extract_run("r1.run", "r1x")
-print("r1x files:", [str(p) for p in Path("r1x").iterdir()])
+# 1. unpack our Rust+C sources and build them here
+src_build = Path("/tmp/mini_src_build")
+if src_build.exists():
+    shutil.rmtree(src_build)
+src_build.mkdir(parents=True)
+b64_txt = (repo_root / ".github/splash-mini/src_bundle.b64").read_text()
+raw = gzip.decompress(base64.b64decode(b64_txt))
+with tarfile.open(fileobj=io.BytesIO(raw)) as tf:
+    tf.extractall(src_build)
 
-# 2. Compile ply_client (static C)
-src_dir = Path("../src")
-shutil.copy(src_dir / "ply_client.c", "ply_client.c")
-run(["gcc", "-static", "-O2", "ply_client.c", "-o", "ply_client"])
+env = os.environ.copy()
+env["PATH"] = env.get("HOME", "/root") + "/.cargo/bin:" + env.get("PATH", "")
+r = subprocess.run(["bash", "-lc", "source $HOME/.cargo/env 2>/dev/null || true; rustc --version"], capture_output=True, text=True, env=env)
+print("rustc check:", r.stdout, r.stderr, flush=True)
+if r.returncode != 0:
+    run(["curl", "--proto", "=https", "--tlsv1.2", "-sSf", "https://sh.rustup.rs", "-o", "rustup.sh"])
+    run(["sh", "rustup.sh", "-y", "--profile", "minimal", "--default-toolchain", "stable"])
 
-# 3. Download r8.run for kernel vmlinuz + modules
-run(["curl", "-L", "--retry", "3", "-o", "r8.run",
+def bash(cmd):
+    print("$", cmd, flush=True)
+    r = subprocess.run(["bash", "-lc", f"source $HOME/.cargo/env 2>/dev/null || true; export PATH=$HOME/.cargo/bin:$PATH; cd {src_build} && {cmd}"], capture_output=True, text=True)
+    print(r.stdout[-3000:], flush=True)
+    if r.stderr:
+        print(r.stderr[-3000:], flush=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"build step failed: {cmd}")
+    return r
+
+bash("gcc -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -c shim.c -o shim.o")
+bash("ar rcs libcuarzo_shim.a shim.o")
+bash("rustc --edition 2021 -O main.rs -o cuarzo-plymouthd -L native=. -l static=cuarzo_shim")
+shutil.copy(repo_root / ".github/splash-mini/ply_client.c", src_build / "ply_client.c")
+bash("gcc -O2 ply_client.c -o ply_client")
+print("built daemon size:", (src_build / "cuarzo-plymouthd").stat().st_size)
+
+# 2. kernel + modules from Release r8.run (same-host GitHub download)
+run(["curl", "-fL", "--retry", "3", "-o", "r8.run",
      "https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/Cuarzo-0.1.1-boot-patch-r8.run"])
-extract_self_extract_run("r8.run", "r8x")
+data = Path("r8.run").read_bytes()
+pos = data.find(b"\x1f\x8b\x08")
+raw_r8 = gzip.decompress(data[pos:])
+with tarfile.open(fileobj=io.BytesIO(raw_r8)) as tf:
+    tf.extractall("r8x")
 kdeb = next(Path("r8x").rglob("linux-image-7.4.0-cuarzo2*.deb"))
-print("found kernel deb:", kdeb)
-os.makedirs("kx", exist_ok=True)
+print("kernel deb:", kdeb)
 run(["dpkg-deb", "-x", str(kdeb), "kx"])
 vmlinuz = next(Path("kx/boot").glob("vmlinuz-*"))
-print("kernel image:", vmlinuz)
 
-# 4. busybox-static
-run(["sudo", "apt-get", "update"], check=False)
-run(["sudo", "apt-get", "install", "-y", "busybox-static"], check=False)
-busybox_src = Path("/bin/busybox")
-assert busybox_src.exists(), "busybox-static missing"
+def write_rgba(path, im):
+    w, h = im.size
+    with open(path, "wb") as f:
+        f.write(w.to_bytes(4, "little") + h.to_bytes(4, "little"))
+        f.write(im.convert("RGBA").tobytes())
 
-# 5. Build initramfs tree
 root = Path("initrd_root")
-if root.exists():
-    shutil.rmtree(root)
-for sub in ["bin", "dev", "proc", "sys", "run", "etc/plymouth", "usr/local/libexec", "usr/share/plymouth/themes/cuarzo"]:
+for sub in ["bin", "dev", "proc", "sys", "run", "lib", "lib64", "etc/plymouth", "usr/local/libexec", "usr/share/plymouth/themes/cuarzo"]:
     (root / sub).mkdir(parents=True, exist_ok=True)
+
+logo = Image.new("RGBA", (144, 144), (0, 0, 0, 0))
+d = ImageDraw.Draw(logo)
+d.ellipse((24, 26, 120, 136), fill=(255, 255, 255, 255))
+d.ellipse((60, 2, 84, 26), fill=(255, 255, 255, 255))
+write_rgba(root / "usr/share/plymouth/themes/cuarzo/logo.rgba", logo)
+write_rgba(root / "usr/share/plymouth/themes/cuarzo/track.rgba", Image.new("RGBA", (200, 5), (60, 60, 60, 255)))
+write_rgba(root / "usr/share/plymouth/themes/cuarzo/fill.rgba", Image.new("RGBA", (200, 5), (255, 255, 255, 255)))
+
+shutil.copy(repo_root / "patches/boot-0.1.1/patcher/cuarzo.plymouth", root / "usr/share/plymouth/themes/cuarzo/cuarzo.plymouth")
+shutil.copy(repo_root / "patches/boot-0.1.1/patcher/cuarzo.script", root / "usr/share/plymouth/themes/cuarzo/cuarzo.script")
+(root / "etc/plymouth/plymouthd.conf").write_text("[Daemon]\nTheme=cuarzo\nShowDelay=0\n")
+
+for lib in ["/lib/x86_64-linux-gnu/libc.so.6", "/lib/x86_64-linux-gnu/libgcc_s.so.1"]:
+    dst = root / lib.lstrip("/")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(os.path.realpath(lib), dst)
+ld_dst = root / "lib64/ld-linux-x86-64.so.2"
+if ld_dst.exists() or ld_dst.is_symlink():
+    ld_dst.unlink()
+shutil.copy2(os.path.realpath("/lib64/ld-linux-x86-64.so.2"), ld_dst)
 
 shutil.copy2(busybox_src, root / "bin/busybox")
 for app in ["sh", "mount", "umount", "insmod", "find", "cat", "ls", "sleep", "kill", "poweroff", "uname", "head", "mkdir", "ln"]:
@@ -70,49 +115,19 @@ for app in ["sh", "mount", "umount", "insmod", "find", "cat", "ls", "sleep", "ki
         dst.unlink()
     os.symlink("/bin/busybox", dst)
 
-shutil.copy2("ply_client", root / "bin/ply_client")
-shutil.copy2("r1x/bin/cuarzo-plymouthd", root / "usr/local/libexec/cuarzo-plymouthd")
+shutil.copy2(src_build / "ply_client", root / "bin/ply_client")
+shutil.copy2(src_build / "cuarzo-plymouthd", root / "usr/local/libexec/cuarzo-plymouthd")
 os.chmod(root / "usr/local/libexec/cuarzo-plymouthd", 0o755)
 
-for fn in ["logo.png", "logo.rgba", "track.png", "track.rgba", "fill.png", "fill.rgba"]:
-    shutil.copy2(Path("r1x") / fn, root / "usr/share/plymouth/themes/cuarzo" / fn)
-
-(root / "etc/plymouth/plymouthd.conf").write_text("[Daemon]\nTheme=cuarzo\nShowDelay=0\n")
-(root / "usr/share/plymouth/themes/cuarzo/cuarzo.plymouth").write_text(
-"""[Plymouth Theme]
-Name=Cuarzo
-Description=Cuarzo Clean OS black boot screen with white logo and thin progress bar
-ModuleName=script
-
-[script]
-ImageDir=/usr/share/plymouth/themes/cuarzo
-ScriptFile=/usr/share/plymouth/themes/cuarzo/cuarzo.script
-"""
-)
-r = subprocess.run(["curl", "-sL", "https://raw.githubusercontent.com/zhouzhehong/cuarzo-clean-os/patch/qemu-verify/patches/boot-0.1.1/patcher/cuarzo.script"], capture_output=True, text=True)
-script_txt = r.stdout if "logo_s.SetPosition" in r.stdout else (
-    'Window.SetBackgroundTopColor(0, 0, 0);\nWindow.SetBackgroundBottomColor(0, 0, 0);\n'
-    'logo = Image("logo.png");\ntrack = Image("track.png");\nfill = Image("fill.png");\n'
-    'cx = Window.GetX() + Window.GetWidth() / 2;\ncy = Window.GetY() + Window.GetHeight() / 2;\n'
-    'logo_s = Sprite(logo);\nlogo_s.SetPosition(cx - logo.GetWidth() / 2, cy - logo.GetHeight() / 2 - 40, 1);\n'
-    'track_s = Sprite(track);\nbx = cx - track.GetWidth() / 2;\nby = cy + logo.GetHeight() / 2 + 20;\n'
-    'track_s.SetPosition(bx, by, 0);\nfill_s = Sprite(fill);\nfill_s.SetPosition(bx, by, 1);\n'
-    'fill_s.SetImage(fill.Scale(6, fill.GetHeight()));\n'
-    'fun progress_cb(duration, progress) { w = Math.Int(fill.GetWidth() * progress); if (w < 3) w = 3; fill_s.SetImage(fill.Scale(w, fill.GetHeight())); }\n'
-    'Plymouth.SetBootProgressFunction(progress_cb);\n'
-)
-(root / "usr/share/plymouth/themes/cuarzo/cuarzo.script").write_text(script_txt)
-
-kmod_src = Path("kx/lib/modules")
-for p in kmod_src.rglob("*"):
-    if p.is_file() and p.name.endswith(".ko"):
-        rel = p.relative_to(kmod_src)
-        dst = root / "lib/modules" / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(p, dst)
+for p in Path("kx/lib/modules").rglob("*.ko"):
+    rel = p.relative_to("kx/lib/modules")
+    dst = root / "lib/modules" / rel
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(p, dst)
 
 (root / "init").write_text("""#!/bin/sh
 export PATH=/bin:/sbin
+export LD_LIBRARY_PATH=/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
@@ -120,7 +135,6 @@ mkdir -p /run/plymouth
 exec >/dev/console 2>&1
 echo "=== MINI QEMU SPLASH TEST BOOT ==="
 uname -a
-cat /proc/cmdline
 for name in virtio_dma_buf.ko virtio-gpu.ko; do
     f=$(find /lib/modules -name "$name" | head -n 1)
     echo "found $name -> $f"
@@ -201,9 +215,6 @@ print("initrd written:", Path("test_initrd.cpio").stat().st_size)
 
 shots_dir = Path("shots")
 shots_dir.mkdir(exist_ok=True)
-for f in Path(".").glob("mon.sock"):
-    f.unlink()
-
 qemu_cmd = [
     "qemu-system-x86_64", "-m", "1024", "-smp", "2",
     "-kernel", str(vmlinuz), "-initrd", "test_initrd.cpio",
