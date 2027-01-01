@@ -1,0 +1,41 @@
+name: Build Integrated ISO 0.1.2
+
+on:
+  push:
+    branches:
+      - 'build/iso-0.1.2'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-iso-0-1-2
+  cancel-in-progress: false
+
+jobs:
+  build-iso:
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[build-iso-012]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout build branch
+        uses: actions/checkout@v4
+        with:
+          ref: build/iso-0.1.2
+
+      - name: Build integrated ISO 0.1.2, verify in QEMU, publish to Release v0.1.2
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 -u scripts/build_iso_0_1_2.py 2>&1 | tee /tmp/build-iso-012-console.log
+
+      - name: Upload build console log on completion
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f /tmp/build-iso-012-console.log ]; then
+            tail -n 600 /tmp/build-iso-012-console.log > /tmp/iso-0.1.2-build-console-tail.log
+            gh release upload v0.1.2 /tmp/iso-0.1.2-build-console-tail.log --clobber || true
+          fi
