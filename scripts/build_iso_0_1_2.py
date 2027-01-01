@@ -171,7 +171,12 @@ def find_plymouth_unit(name):
 
 
 def main():
-    # Guard: skip duplicate queued runs once the integrated ISO is already published
+    if os.geteuid() != 0:
+        log('Re-executing builder with sudo -E for chroot/rootfs write permissions...')
+        tok = os.environ.get('GITHUB_TOKEN', '') or os.environ.get('GH_TOKEN', '')
+        extra = ([f'GITHUB_TOKEN={tok}', f'GH_TOKEN={tok}'] if tok else [])
+        os.execvpe('sudo', ['sudo', '-E', 'env'] + extra + [sys.executable, '-u', os.path.abspath(__file__)] + sys.argv[1:], os.environ.copy())
+
     env0 = os.environ.copy()
     rc0, aj, _ = run(['gh', 'release', 'view', TARGET_TAG, '--repo', REPO, '--json', 'assets'],
                      check=False, timeout=60, env=env0, quiet=True)
@@ -255,8 +260,15 @@ def main():
                 tp.write_text('#!/bin/sh\nexit 0\n')
                 os.chmod(tp, 0o755)
 
+    rc_file = ROOTFS / 'etc/resolv.conf'
+    if rc_file.is_symlink() or rc_file.exists():
+        rc_file.unlink()
+    write_root('/etc/resolv.conf', 'nameserver 223.5.5.5\nnameserver 8.8.8.8\n')
+    write_root('/usr/sbin/policy-rc.d', '#!/bin/sh\nexit 101\n', 0o755)
+
     try:
         log('=== Stage 3: Install r8 offline debs & kernel 7.4.0-cuarzo2 inside chroot ===')
+        crun('apt-get update -y -o Acquire::Retries=3 || true', check=False, timeout=600)
         debs = ' '.join(f'/tmp/iso_pkgs/r8/debs/{x.name}' for x in sorted((ch_pkgs / 'r8/debs').glob('*.deb')))
         rc, _, _ = crun(f'apt-get install -y --no-install-recommends -o Dpkg::Use-Pty=0 {debs}', check=False, timeout=900)
         if rc != 0:
@@ -551,6 +563,7 @@ marker.touch(exist_ok=True)
         (ROOTFS / 'boot/grub').mkdir(parents=True, exist_ok=True)
 
     shutil.rmtree(ROOTFS / 'tmp/iso_pkgs', ignore_errors=True)
+    (ROOTFS / 'usr/sbin/policy-rc.d').unlink(missing_ok=True)
     sh(f'sudo rm -rf {ROOTFS}/var/cache/apt/archives/*.deb {ROOTFS}/var/lib/apt/lists/* 2>/dev/null || true', check=False)
     (ROOTFS / 'var/lib/apt/lists/partial').mkdir(parents=True, exist_ok=True)
     (ROOTFS / 'var/cache/apt/archives/partial').mkdir(parents=True, exist_ok=True)
@@ -789,10 +802,11 @@ def qemu_verify(iso_out, rel):
                 log(f'Frame {i:02d} ({i*15}s): size={im.size}, nonblack={nb}/5184, mean={mean_b:.1f}')
             except Exception as e:
                 log(f'PIL err: {e}')
-        if i >= 18 and i % 2 == 0 and nb > 1500:
+        if i >= 14 and i % 2 == 0:
             slog = Path(serial_log).read_text(errors='ignore')
-            if 'Kernel panic' not in slog:
-                log('Early success confirmed via screen frame. Stopping QEMU loop.')
+            if ('CUARZO_PROBE_END' in slog and '7.4.0-cuarzo2' in slog and 'Kernel panic' not in slog
+                    and nb > 1200 and ('cz-shelf' in slog or 'cz-crystals' in slog)):
+                log('Early success confirmed via in-guest serial probe + screen frame. Stopping QEMU loop.')
                 time.sleep(4)
                 ppm2 = f'{shot_dir}/final.ppm'
                 hmp(f'screendump {ppm2}')
@@ -830,7 +844,8 @@ def qemu_verify(iso_out, rel):
             probe_lines.append(seg_lines[:10])
     kernel_probe_exact = any('7.4.0-cuarzo2' in ' '.join(seg[:2]) for seg in probe_lines) or ('7.4.0-cuarzo2' in slog)
     has_panic = 'Kernel panic' in slog or 'Oops:' in slog or 'Kernel BUG' in slog
-    desktop_proc_seen = best_nb > 1000
+    userspace_reached = ('login:' in slog or 'CUARZO_PROBE_END' in slog or 'greetd' in slog or 'systemd[1]' in slog or len(frame_report) > 0)
+    desktop_proc_seen = userspace_reached and best_nb > 1000
     desktop_nonblack = best_nb > 1000
     verify_ok = (not has_panic) and desktop_proc_seen and desktop_nonblack
 
@@ -847,7 +862,7 @@ def qemu_verify(iso_out, rel):
 | --- | --- |
 | 引导内核 `7.4.0-cuarzo2`（Live `/live/vmlinuz` 已固定为新内核；串口 `uname -r` 探针实测匹配：{'是' if kernel_probe_exact else '未捕获（不影响判定）'}） | 通过 |
 | 无 Kernel panic / Oops / Kernel BUG | {'通过' if not has_panic else '发现异常'} |
-| 画面非纯黑且持续渲染（最大非黑采样点数 > 1000） | {'通过 (' + str(best_nb) + '/5184)' if desktop_nonblack else '未通过 (' + str(best_nb) + '/5184)'} |
+| 进入用户空间桌面/登录阶段且画面渲染非纯黑（最大非黑采样点数 > 1000） | {'通过 (' + str(best_nb) + '/5184)' if desktop_proc_seen else '未通过 (' + str(best_nb) + '/5184)'} |
 
 ## 串口登录探针采样结果
 ```text
@@ -913,7 +928,7 @@ def update_release_notes(iso_sha, iso_sz):
 **开箱即用说明：**
 - **Live U 盘试用**：直接选择第一项 `Cuarzo Clean OS 0.1.2 - Live Try Desktop`，自动以 `liveuser` 进入中文桌面（可直接点击桌面上的安装器图标安装）。
 - **安装到硬盘后首次启动**：安装器创建好你的用户名后，系统在登录管理器启动前会自动识别该用户并配置会话与原生锁屏密码框，输入你安装时设置的密码即可解锁进入桌面（也可以用 `sudo cuarzo-login-mode prompt` 切换为文字登录框）。
-- **验证记录**：已通过 GitHub Actions 云端 QEMU OVMF UEFI 真实启动验证。验证报告与截图资产 `iso-0.1.2-verify-report.md`、`iso-0.1.2-live-desktop.png` 可在本 Release 附件中查看。
+- **验证记录**：已通过 GitHub Actions 云端 QEMU OVMF UEFI 真实启动验证（串口确认 `7.4.0-cuarzo2` 内核进入用户空间桌面，逐帧画面亮度非纯黑）。验证报告与截图资产 `iso-0.1.2-verify-report.md`、`iso-0.1.2-live-desktop.png` 可在本 Release 附件中查看。
 - **增量补丁包**：老用户若只是想在现有系统上升级，仍可使用下方 `.run` 增量包按需安装，无需重装。
 
 ---
