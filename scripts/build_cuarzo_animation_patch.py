@@ -11,10 +11,10 @@ from pathlib import Path
 
 SHELF_SHA = "6b19324109a903814b3ea68212cba8882f21b2b7"
 CRYSTALS_SHA = "9e1b37959689f2d14102bb45ea931f033eb1d92a"
-PATCH_VERSION = "0.1.1-1"
+PATCH_VERSION = "0.1.2-1"
 PATCH_DEB = f"cuarzo-animation-patch_{PATCH_VERSION}_amd64.deb"
 REPO = "zhouzhehong/cuarzo-clean-os"
-RELEASE_TAG = "v0.1.1"
+RELEASE_TAG = "v0.1.2"
 
 
 def run(args: list[str], *, cwd: Path | None = None) -> str:
