@@ -1101,18 +1101,17 @@ fn main() {
                             disp_mgr.release(true);
                             unsafe { send_resp(clients[i].fd, RESP_ACK) };
                         }
-                        b'U' | b'u' => {
+                        b'u' => {
+                            // PLY_BOOT_PROTOCOL_REQUEST_TYPE_SYSTEM_UPDATE: integer percentage 0..100
                             let s = arg_to_string(&arg);
-                            if cmd == b'u' {
-                                if let Ok(v) = s.trim().parse::<f32>() {
-                                    target_progress = (v / 100.0).clamp(0.0, 1.0);
-                                    explicit_progress_at = Some(Instant::now());
-                                }
-                            } else if let Ok(v) = s.trim().parse::<f32>() {
-                                let val = if v > 1.0 { v / 100.0 } else { v };
-                                target_progress = val.clamp(0.0, 1.0);
+                            if let Ok(v) = s.trim().parse::<i32>() {
+                                target_progress = (v as f32 / 100.0).clamp(0.0, 1.0);
                                 explicit_progress_at = Some(Instant::now());
                             }
+                            unsafe { send_resp(clients[i].fd, RESP_ACK) };
+                        }
+                        b'U' => {
+                            // PLY_BOOT_PROTOCOL_REQUEST_TYPE_UPDATE: status string (cuarzo theme draws no text label)
                             unsafe { send_resp(clients[i].fd, RESP_ACK) };
                         }
                         b'Q' => {
