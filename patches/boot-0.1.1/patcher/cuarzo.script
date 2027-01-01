@@ -1,0 +1,31 @@
+# Cuarzo Clean OS 开机画面（基于 isaacrowntree/mintosh 的 script 主题逻辑，MIT License）
+# 纯黑背景 + 居中白色 Logo + 下方细进度条
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+logo = Image("logo.png");
+track = Image("track.png");
+fill = Image("fill.png");
+
+cx = Window.GetX() + Window.GetWidth() / 2;
+cy = Window.GetY() + Window.GetHeight() / 2;
+
+logo_s = Sprite(logo);
+logo_s.SetPosition(cx - logo.GetWidth() / 2, cy - logo.GetHeight() / 2 - 40, 1);
+
+bx = cx - track.GetWidth() / 2;
+by = cy + logo.GetHeight() / 2 + 20;
+track_s = Sprite(track);
+track_s.SetPosition(bx, by, 1);
+
+fill_s = Sprite(fill);
+fill_s.SetPosition(bx, by, 2);
+fill_s.SetImage(fill.Scale(6, fill.GetHeight()));
+
+fun progress_cb(duration, progress) {
+  w = Math.Int(fill.GetWidth() * progress);
+  if (w < 3) w = 3;
+  fill_s.SetImage(fill.Scale(w, fill.GetHeight()));
+}
+Plymouth.SetBootProgressFunction(progress_cb);
