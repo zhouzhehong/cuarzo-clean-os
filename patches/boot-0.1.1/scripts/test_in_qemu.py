@@ -288,6 +288,7 @@ LOG=/var/log/ci_lock_watch.log
 START_TS=$(date +%s)
 END=$(( START_TS + 300 ))
 absent_streak=0
+seen_present=0
 i=0
 while [ $(date +%s) -lt $END ]; do
     TS=$(date +%H:%M:%S)
@@ -301,19 +302,20 @@ while [ $(date +%s) -lt $END ]; do
         esac
     done
     if [ -n "$PIDS" ]; then
+        seen_present=1
         echo "$TS LOCK_PROCESS=present PIDS=$PIDS" >> "$LOG"
         absent_streak=0
     else
         echo "$TS LOCK_PROCESS=absent" >> "$LOG"
-        if [ $(( $(date +%s) - START_TS )) -gt 25 ]; then
+        if [ "$seen_present" = "1" ]; then
             absent_streak=$((absent_streak + 1))
         fi
     fi
     if [ $((i % 5)) -eq 0 ] && [ -e /run/user/1000/cuarzo-login-lock.log ]; then
-        cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock.log 2>/dev/null || true
+        cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock.log 2>/dev/null && sync -f /var/log/ci_guest_lock.log 2>/dev/null || true
     fi
     if [ "$absent_streak" -ge 6 ]; then
-        cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock.log 2>/dev/null || true
+        cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock.log 2>/dev/null && sync -f /var/log/ci_guest_lock.log 2>/dev/null || true
         cat /tmp/cuarzo-gpu-mode.log > /var/log/ci_guest_gpu_mode.log 2>/dev/null || true
         journalctl -b -u plymouth-start.service -u plymouth-quit.service --no-pager > /var/log/ci_ply_verbose.log 2>&1 || true
         ls -la /var/log/ > /var/log/ci_var_log_ls.txt 2>&1 || true
@@ -327,7 +329,7 @@ while [ $(date +%s) -lt $END ]; do
     sleep 1
 done
 # 超时兜底也落盘一次
-cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock.log 2>/dev/null || true
+cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock.log 2>/dev/null && sync -f /var/log/ci_guest_lock.log 2>/dev/null || true
 journalctl -b -u plymouth-start.service -u plymouth-quit.service --no-pager > /var/log/ci_ply_verbose.log 2>&1 || true
 journalctl -b --no-pager > /var/log/ci_guest_journal_tail.log 2>&1 || true
 touch /var/log/ci_watch_final_done
@@ -354,7 +356,7 @@ WantedBy=multi-user.target
         # 测试专用：给 plymouth-start 加 --verbose 输出渲染器与主题诊断日志（不改用户补丁包）
         sudo(["mkdir", "-p", f"{rootfs}/etc/systemd/system/plymouth-start.service.d"])
         sudo(["tee", f"{rootfs}/etc/systemd/system/plymouth-start.service.d/90-ci-verbose.conf"],
-             input="[Service]\nExecStart=\nExecStart=/usr/sbin/plymouthd --mode=boot --pid-file=/run/plymouth/pid --attach-to-session --verbose\n")
+             input="[Service]\nType=simple\nExecStart=\nExecStart=/usr/sbin/plymouthd --mode=boot --pid-file=/run/plymouth/pid --attach-to-session --debug --verbose\n")
 
         sudo(["ln", "-sf", "/usr/lib/systemd/system/graphical.target", f"{rootfs}/etc/systemd/system/default.target"])
         if not (Path(rootfs) / "etc/systemd/system/graphical.target.wants/greetd.service").exists():
@@ -414,9 +416,8 @@ def start_qemu(disk_img, kernel, initrd, append, serial_log, mon_sock, prefer_gl
         "-no-reboot",
     ]
     disp_sets = [
-        ["-vga", "none", "-device", "virtio-vga-gl", "-display", "egl-headless"],
-        ["-vga", "virtio", "-display", "none"],
         ["-vga", "std", "-display", "none"],
+        ["-vga", "virtio", "-display", "none"],
     ] if prefer_gl else [["-vga", "virtio", "-display", "none"], ["-vga", "std", "-display", "none"]]
 
     for disp in disp_sets:
@@ -530,53 +531,45 @@ def main():
 
     try:
         mon = QemuMonitor(mon_sock, timeout_s=60)
-        # 1. 高频抓 Plymouth（每 0.7s 一次，最多 40s），拼九宫格总览图一次审查所有画面变化
+        # 1. 每 0.3s 抓一次，持续 55s；抽帧生成 3 张九宫格（覆盖整个开机动画时间窗）
         from PIL import ImageDraw
         start_ts = time.time()
         last_frame_path = out / "boot_latest_before_plymouth.png"
-        saved_sigs = set()
         candidates = []
         best_wc = 0
         best_frame = None
         best_frame_info = ""
-        first_hit_ts = None
-        while time.time() - start_ts < 40:
+        frame_idx = 0
+        while time.time() - start_ts < 55:
             ppm = f"/tmp/qtest_frame_{os.getpid()}.ppm"
             im = mon.screendump(ppm)
-            rm_f(ppm)
             t_rel = time.time() - start_ts
             if im is not None:
                 im.save(last_frame_path)
                 is_ply, br, wc, cr = analyze_plymouth_frame(im)
-                sig = hash(im.resize((64, 36)).tobytes())
-                if sig not in saved_sigs and len(candidates) < 9:
-                    saved_sigs.add(sig)
+                if (frame_idx % 3 == 0 or is_ply) and len(candidates) < 27:
                     candidates.append((t_rel, wc, br, cr, im.copy()))
-                if is_ply:
-                    if first_hit_ts is None:
-                        first_hit_ts = time.time()
-                    if wc >= best_wc:
-                        best_wc = wc
-                        best_frame = im.copy()
-                        best_frame_info = f"t={t_rel:.1f}s wc={wc} br={br} cr={cr}"
-                    if time.time() - first_hit_ts >= 6:
-                        break
-            time.sleep(0.7)
+                frame_idx += 1
+                if is_ply and wc >= best_wc:
+                    best_wc = wc
+                    best_frame = im.copy()
+                    best_frame_info = f"t={t_rel:.1f}s wc={wc} br={br} cr={cr}"
+            time.sleep(0.3)
 
-        # 生成九宫格拼图（标注序号/时间/中心白像素数），若不足9张用最后一帧补齐
-        cols, rows = 3, 3
         cw, ch = 640, 400
-        montage = Image.new("RGB", (cols * cw, rows * ch), (30, 30, 30))
-        draw = ImageDraw.Draw(montage)
-        for idx in range(cols * rows):
-            gx, gy = (idx % cols) * cw, (idx // cols) * ch
-            item = candidates[idx] if idx < len(candidates) else (candidates[-1] if candidates else None)
-            if item is not None:
-                tr, wc, br, cr, frm = item
-                montage.paste(frm.resize((cw, ch)), (gx, gy))
-                draw.rectangle([gx, gy, gx + 300, gy + 22], fill=(0, 0, 0))
-                draw.text((gx + 4, gy + 4), f"#{idx} t={tr:.1f}s wc={wc} br={br}", fill=(255, 255, 0))
-        montage.save(out / "ply_montage.png")
+        for page in range(3):
+            montage = Image.new("RGB", (3 * cw, 3 * ch), (30, 30, 30))
+            draw = ImageDraw.Draw(montage)
+            for idx in range(9):
+                ci = page * 9 + idx
+                gx, gy = (idx % 3) * cw, (idx // 3) * ch
+                item = candidates[ci] if ci < len(candidates) else (candidates[-1] if candidates else None)
+                if item is not None:
+                    tr, wc, br, cr, frm = item
+                    montage.paste(frm.resize((cw, ch)), (gx, gy))
+                    draw.rectangle([gx, gy, gx + 310, gy + 24], fill=(0, 0, 0))
+                    draw.text((gx + 4, gy + 4), f"#{ci} t={tr:.1f}s wc={wc} br={br}", fill=(255, 255, 0))
+            montage.save(out / f"ply_montage_{page}.png")
 
         candidate_ply = out / "01_boot_logo_plymouth.png"
         if best_frame is not None:
@@ -586,7 +579,7 @@ def main():
         elif last_frame_path.exists():
             shutil.copy2(last_frame_path, candidate_ply)
 
-        # 2. 等锁屏进程出现，分 5s / 15s 两个时间点截图
+        # 2. 等锁屏进程出现（最多 90s），截图 5s / 15s
         start_lock = time.time()
         t_first_present = None
         while time.time() - start_lock < 90:
@@ -594,9 +587,9 @@ def main():
             if "LOCK_PROCESS=present" in watch_log:
                 lock_seen_by_watcher = True
                 t_first_present = time.time()
-                print(f"观察器确认 cz-doorman-lock 正在运行！t={int(time.time()-start_lock)}s", flush=True)
+                print(f"确认 cz-doorman-lock 正在运行！t={int(time.time()-start_lock)}s", flush=True)
                 break
-            time.sleep(3)
+            time.sleep(2)
 
         lock_paths = []
         if t_first_present is not None:
@@ -606,7 +599,6 @@ def main():
                     time.sleep(wait_s)
                 p = out / label
                 im = mon.screendump(f"/tmp/qtest_lock_{os.getpid()}.ppm", str(p))
-                rm_f(f"/tmp/qtest_lock_{os.getpid()}.ppm")
                 r = nonblack_ratio(im) if im is not None else 0.0
                 lock_ratios[label] = r
                 lock_paths.append((p, r))
@@ -617,48 +609,26 @@ def main():
         if best_lock[0] is not None:
             shutil.copy2(best_lock[0], lock_path)
 
-        pre_lines = len(read_text_from_disk(disk_img, "/var/log/ci_lock_watch.log").splitlines())
         print(f"开始输入密码 '{TEST_PASS}' + Enter...", flush=True)
         for ch in TEST_PASS:
             mon.sendkey(ch)
             time.sleep(0.4)
         time.sleep(0.6)
         mon.sendkey("ret")
+        time.sleep(12)
 
-        start_u = time.time()
-        while time.time() - start_u < 30:
-            watch_log = read_text_from_disk(disk_img, "/var/log/ci_lock_watch.log")
-            new_lines = watch_log.splitlines()[pre_lines:]
-            tail_absent = 0
-            for l in reversed(new_lines):
-                if "LOCK_PROCESS=absent" in l:
-                    tail_absent += 1
-                elif "LOCK_PROCESS=present" in l:
-                    break
-            if tail_absent >= 4:
-                unlock_seen_by_watcher = True
-                print(f"观察器确认锁屏进程在密码输入后持续退出（密码验证通过）！t={int(time.time()-start_u)}s", flush=True)
-                break
-            time.sleep(2)
-
-        # 等观察器完成最终日志落盘（最多 30s）
-        wstart = time.time()
-        while time.time() - wstart < 30:
-            done_flag = read_text_from_disk(disk_img, "/var/log/ci_watch_final_done")
-            if done_flag is not None and "LOCK" not in done_flag:
-                # debugfs dump 空文件返回 False 时 read_text_from_disk 返回 ""，用单独 debugfs stat 更准：改用 ls 判断
-                pass
-            # 用 debugfs 判断文件是否存在
-            chk = sudo(["debugfs", "-R", "stat /var/log/ci_watch_final_done", disk_img], check=False)
-            if chk.returncode == 0 and "File not found" not in chk.stderr and "Inode:" in (chk.stdout + chk.stderr):
-                break
-            time.sleep(2)
-
-        time.sleep(5)
         unlock_path = out / "03_desktop_after_password.png"
         mon.screendump(f"/tmp/qtest_unlock_{os.getpid()}.ppm", unlock_path)
-        rm_f(f"/tmp/qtest_unlock_{os.getpid()}.ppm")
 
+        wstart = time.time()
+        while time.time() - wstart < 40:
+            chk = sudo(["debugfs", "-R", "stat /var/log/ci_watch_final_done", disk_img], check=False)
+            if chk.returncode == 0 and "File not found" not in (chk.stderr + chk.stdout) and "Inode:" in (chk.stdout + chk.stderr):
+                print("观察器最终日志已落盘", flush=True)
+                break
+            time.sleep(2)
+
+        # 正常 ACPI 关机，确保所有日志完整落盘
         mon.close()
         try:
             m2 = QemuMonitor(mon_sock, timeout_s=5)
@@ -667,7 +637,7 @@ def main():
         except Exception:
             pass
         try:
-            proc.wait(timeout=60)
+            proc.wait(timeout=90)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
@@ -682,12 +652,18 @@ def main():
         ("ci_guest_journal_tail.log", "/var/log/ci_guest_journal_tail.log"),
         ("ci_guest_gpu_mode.log", "/var/log/ci_guest_gpu_mode.log"),
         ("ci_guest_drm.txt", "/var/log/ci_guest_drm.txt"),
-        ("ci_ply_verbose.log", "/var/log/ci_ply_verbose.log"),
-        ("ci_ply_debug_log.txt", "/var/log/ci_ply_debug_log.txt"),
         ("ci_var_log_ls.txt", "/var/log/ci_var_log_ls.txt"),
     ]:
         txt = read_text_from_disk(disk_img, guest_path)
         (out / fname).write_text(txt if txt else "(not found in guest disk)\n")
+
+    pj = read_text_from_disk(disk_img, "/var/log/ci_guest_journal_tail.log")
+    ply_journal_lines = [ln for ln in pj.splitlines() if "plymouth" in ln.lower()]
+    (out / "ci_ply_verbose.log").write_text("\n".join(ply_journal_lines) + "\n")
+
+    guest_lock_full = (out / "ci_guest_lock.log").read_text(errors="replace")
+    unlock_seen_by_watcher = ("unlocked successfully" in guest_lock_full)
+    plymouth_shot = plymouth_shot if (plymouth_shot and Path(plymouth_shot).exists()) else None
 
     s2 = (out / "phase2_serial.log").read_text(errors="replace")
     (out / "phase2_serial_tail.txt").write_text(s2[-60000:])
@@ -718,7 +694,7 @@ def main():
     watch_log = (out / "ci_lock_watch.log").read_text(errors="replace")
     guest_lock_log = (out / "ci_guest_lock.log").read_text(errors="replace")
     report = [
-        "Cuarzo Clean OS 0.1.1 (r8 / t6) Patch - QEMU UEFI Disk Boot End-to-End Test Report",
+        "Cuarzo Clean OS 0.1.1 (r8 / t7) Patch - QEMU UEFI Disk Boot End-to-End Test Report",
         "=" * 64,
         f"Results: {results}",
         "",
