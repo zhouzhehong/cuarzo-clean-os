@@ -2,9 +2,9 @@ import hashlib
 import os
 import subprocess
 import time
-import urllib.request
 from pathlib import Path
 
+REPO = 'zhouzhehong/cuarzo-clean-os'
 RUN_SHA = 'ac845fcc73dda52774705546f37f7c9bb5ab3d7f3d1e5a8b071b97946af75877'
 SRC_SHA = 'e94f30d2551178dd24ef1bdcfa269776d77f92374c7df6a2d5fd0eaeef33a5ab'
 PKG_DIR = Path('/tmp/r8out')
@@ -21,38 +21,44 @@ def log(msg):
 
 def fetch_item(name, sha, urls):
     dest = PKG_DIR / name
-    for attempt in range(3):
+    for attempt in range(4):
         for u in urls:
             if dest.exists():
                 dest.unlink()
             r = subprocess.run(
-                ['curl', '-fsSL', '-A', 'Mozilla/5.0', '--connect-timeout', '10', '--max-time', '120', '-o', str(dest), u],
+                ['curl', '-fsSL', '-A', 'Mozilla/5.0', '--connect-timeout', '10', '--max-time', '60', '-o', str(dest), u],
                 capture_output=True, text=True
             )
             got = hashlib.sha256(dest.read_bytes()).hexdigest() if (r.returncode == 0 and dest.exists()) else 'none'
-            log(f'fetch {name} from {u} rc={r.returncode} sha_ok={got == sha} err={r.stderr[-150:].strip()}')
+            log(f'fetch {name} from {u} rc={r.returncode} sha_ok={got == sha}')
             if got == sha:
                 return True
     return False
 
+def gh(*args, timeout=300):
+    cmd = ['gh', '-R', REPO] + list(args)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    log(f'gh {args[0]} rc={r.returncode} out={r.stdout[-300:].strip()} err={r.stderr[-300:].strip()}')
+    return r.returncode
+
 def main():
     ok1 = fetch_item('Cuarzo-0.1.2-native-anim-patch-r8.run', RUN_SHA, [
-        'https://filebin.net/cuarzor8release2027/Cuarzo-0.1.2-native-anim-patch-r8.run',
         'https://aka.doubaocdn.com/s/876nBaqUEM',
         'https://aka.doubaocdn.com/s/QHF6XC4ee9',
+        'https://filebin.net/cuarzor8release2027/Cuarzo-0.1.2-native-anim-patch-r8.run',
     ])
     ok2 = fetch_item('Cuarzo-0.1.2-native-anim-source-r8.tar.gz', SRC_SHA, [
-        'https://filebin.net/cuarzor8release2027/Cuarzo-0.1.2-native-anim-source-r8.tar.gz',
         'https://aka.doubaocdn.com/s/MgK2ZNjwtD',
+        'https://filebin.net/cuarzor8release2027/Cuarzo-0.1.2-native-anim-source-r8.tar.gz',
     ])
     log(f'download result ok1={ok1} ok2={ok2}')
     success = ok1 and ok2
 
     root = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).strip())
+    os.chdir(PKG_DIR)
 
     if success:
-        os.chdir(PKG_DIR)
-        subprocess.run(['curl', '-fsSL', '--max-time', '20', '-o', 'old_sums.txt', 'https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/SHA256SUMS'])
+        subprocess.run(['curl', '-fsSL', '--max-time', '20', '-o', 'old_sums.txt', f'https://github.com/{REPO}/releases/download/v0.1.2/SHA256SUMS'])
         lines = []
         if Path('old_sums.txt').exists():
             lines = [l for l in Path('old_sums.txt').read_text().splitlines() if 'native-anim-patch-r8.run' not in l and 'native-anim-source-r8.tar.gz' not in l]
@@ -60,17 +66,15 @@ def main():
         lines.append(f'{SRC_SHA}  Cuarzo-0.1.2-native-anim-source-r8.tar.gz')
         Path('SHA256SUMS').write_text('\n'.join(lines) + '\n')
 
-        r = subprocess.run(['gh', 'release', 'upload', 'v0.1.2', '--clobber',
-                            'Cuarzo-0.1.2-native-anim-patch-r8.run',
-                            'Cuarzo-0.1.2-native-anim-source-r8.tar.gz',
-                            'SHA256SUMS'], capture_output=True, text=True, timeout=300)
-        log(f'gh release upload rc={r.returncode} out={r.stdout[-500:]} err={r.stderr[-500:]}')
-        if r.returncode != 0:
+        rc_up = gh('release', 'upload', 'v0.1.2', '--clobber',
+                   'Cuarzo-0.1.2-native-anim-patch-r8.run',
+                   'Cuarzo-0.1.2-native-anim-source-r8.tar.gz',
+                   'SHA256SUMS')
+        if rc_up != 0:
             success = False
 
     if success:
-        subprocess.run(['curl', '-fsSL', '--max-time', '20', '-o', 'old_notes.md', 'https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/RELEASE-NOTES.md'])
-        r8_entry = Path('r8_entry_template.md')
+        subprocess.run(['curl', '-fsSL', '--max-time', '20', '-o', 'old_notes.md', f'https://github.com/{REPO}/releases/download/v0.1.2/RELEASE-NOTES.md'])
         entry_text = (
             '## 〇、动画补丁 r8：Dock 图标真实放大与最小化真透视漏斗修复（2027-01-01 最新增量更新，推荐覆盖安装）\n\n'
             '> **适用人群**：已安装 0.1.2 或装过动画补丁 r5 / r6 / r7，遇到 **“Dock 玻璃条伸缩但图标没变大、放大或退出时卡死（鼠标移几下又恢复）”** 以及 **“最小化/还原动画跟之前一样、没有斜切漏斗效果”** 的用户。**直接覆盖安装 r8 即可，无需重装系统。**\n\n'
@@ -88,9 +92,9 @@ def main():
             f'| Cuarzo-0.1.2-native-anim-source-r8.tar.gz | 399455 字节 | {SRC_SHA} |\n\n'
             '### 一键安装 r8（终端粘贴执行，覆盖 r5 / r6 / r7）\n'
             '```bash\n'
-            f'curl -fL --retry 3 -o /tmp/cz-r8.run "https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/Cuarzo-0.1.2-native-anim-patch-r8.run" && echo "{RUN_SHA}  /tmp/cz-r8.run" | sha256sum -c - && sudo sh /tmp/cz-r8.run; rm -f /tmp/cz-r8.run\n'
+            f'curl -fL --retry 3 -o /tmp/cz-r8.run "https://github.com/{REPO}/releases/download/v0.1.2/Cuarzo-0.1.2-native-anim-patch-r8.run" && echo "{RUN_SHA}  /tmp/cz-r8.run" | sha256sum -c - && sudo sh /tmp/cz-r8.run; rm -f /tmp/cz-r8.run\n'
             '```\n'
-            '- 国内下载慢可用加速源（把上面链接替换为 `https://aka.doubaocdn.com/s/QHF6XC4ee9`，文件与哈希完全相同）。\n'
+            '- 国内下载慢可用加速源（把上面链接替换为 `https://aka.doubaocdn.com/s/876nBaqUEM` 或 `https://aka.doubaocdn.com/s/QHF6XC4ee9`，文件与哈希完全相同）。\n'
             '- 装完请**注销当前桌面重新登录或重启电脑**（脚本不强杀桌面进程，避免黑屏）。\n'
             '- 回滚：`sudo /usr/local/sbin/cuarzo-anim-rollback` 固定恢复到干净的“r4 中文 Dock（无放大）+ 原版缩放动画”，不影响中文顶栏/桌面/日期。\n'
             '- 源码已同步：zhouzhehong/Shelf（main）与 zhouzhehong/Crystals（main）对应源文件哈希与编译源一致。\n\n'
@@ -109,25 +113,22 @@ def main():
         else:
             new_notes = old
         Path('new_notes.md').write_text(new_notes, encoding='utf-8')
-        r2 = subprocess.run(['gh', 'release', 'edit', 'v0.1.2', '--title', 'Cuarzo Clean OS 0.1.2 — 开机动画重写、全局汉化与原生动画', '--notes-file', 'new_notes.md'], capture_output=True, text=True, timeout=120)
-        log(f'gh release edit rc={r2.returncode} out={r2.stdout[-300:]} err={r2.stderr[-300:]}')
-        if r2.returncode != 0:
+        rc_ed = gh('release', 'edit', 'v0.1.2', '--title', 'Cuarzo Clean OS 0.1.2 — 开机动画重写、全局汉化与原生动画', '--notes-file', 'new_notes.md', timeout=120)
+        if rc_ed != 0:
             success = False
 
-    # 校验 Release 官方下载链接
     if success:
         ts = int(time.time())
         for name, sha in [('Cuarzo-0.1.2-native-anim-patch-r8.run', RUN_SHA), ('Cuarzo-0.1.2-native-anim-source-r8.tar.gz', SRC_SHA)]:
             vp = Path('verify_' + name)
-            subprocess.run(['curl', '-fsSL', '--max-time', '90', '-o', str(vp), f'https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/{name}?t={ts}'])
+            subprocess.run(['curl', '-fsSL', '--max-time', '90', '-o', str(vp), f'https://github.com/{REPO}/releases/download/v0.1.2/{name}?t={ts}'])
             got = hashlib.sha256(vp.read_bytes()).hexdigest() if vp.exists() else 'missing'
             log(f'Release verify {name}: sha_match={got == sha}')
             if got != sha:
                 success = False
 
-    # 把日志写入独立分支 debug/r8-v4（不碰 release/v0.1.2 的触发条件）
     try:
-        url = f"https://x-access-token:{os.environ['GH_TOKEN']}@github.com/zhouzhehong/cuarzo-clean-os.git"
+        url = f"https://x-access-token:{os.environ['GH_TOKEN']}@github.com/{REPO}.git"
         subprocess.run(['git', 'config', 'user.name', 'github-actions[bot]'], cwd=root)
         subprocess.run(['git', 'config', 'user.email', 'github-actions[bot]@users.noreply.github.com'], cwd=root)
         if success:
@@ -138,13 +139,12 @@ def main():
             subprocess.run(['git', 'add', '-A'], cwd=root)
             subprocess.run(['git', 'commit', '-m', 'release: publish native anim r8 package and exact source [skip ci]'], cwd=root, capture_output=True)
             rp = subprocess.run(['git', 'push', url, 'HEAD:release/v0.1.2'], cwd=root, capture_output=True, text=True)
-            log(f'push release/v0.1.2 cleanup rc={rp.returncode} err={rp.stderr[-200:]}')
+            log(f'push release/v0.1.2 cleanup rc={rp.returncode}')
         else:
             (root / 'r8_failure.log').write_text(f'ok1/ok2 failed, success={success}\n' + LOG.read_text(encoding='utf-8'), encoding='utf-8')
             subprocess.run(['git', 'add', '-A'], cwd=root)
             subprocess.run(['git', 'commit', '-m', 'debug: r8 v4 failure log [skip ci]'], cwd=root, capture_output=True)
-            rp = subprocess.run(['git', 'push', url, 'HEAD:refs/heads/debug/r8-v4', '--force'], cwd=root, capture_output=True, text=True)
-            log(f'push debug/r8-v4 rc={rp.returncode} err={rp.stderr[-200:]}')
+            subprocess.run(['git', 'push', url, 'HEAD:refs/heads/debug/r8-v4', '--force'], cwd=root, capture_output=True)
     except Exception as e:
         log('push report exception: ' + str(e))
 
