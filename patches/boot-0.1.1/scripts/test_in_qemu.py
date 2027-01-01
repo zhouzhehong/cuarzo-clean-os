@@ -281,46 +281,56 @@ WantedBy=multi-user.target
         sudo(["ln", "-sf", "/etc/systemd/system/cuarzo-ci-install.service",
               f"{rootfs}/etc/systemd/system/multi-user.target.wants/cuarzo-ci-install.service"])
 
-        # 纯 bash 内建 read -d '' 读取 argv[0]，零 fork，快速精确追踪真实 cz-doorman-lock PID
+        # 轻量零负担观察器：平时纯 bash 内建检查 PID（零 fork），解锁后一次性落盘全部取证日志并退出
         watch_sh = r"""#!/bin/bash
+exec 2>/dev/null
 LOG=/var/log/ci_lock_watch.log
-PIDLOG=/var/log/ci_lock_pids.log
 START_TS=$(date +%s)
-END=$(( START_TS + 420 ))
+END=$(( START_TS + 300 ))
+absent_streak=0
 i=0
 while [ $(date +%s) -lt $END ]; do
     TS=$(date +%H:%M:%S)
     PIDS=""
     for d in /proc/[0-9]*; do
+        [ -r "$d/cmdline" ] || continue
         a0=""
-        IFS= read -r -d '' a0 < "$d/cmdline" 2>/dev/null || true
+        IFS= read -r -d '' a0 < "$d/cmdline" || true
         case "$a0" in
-            */cz-doorman-lock|cz-doorman-lock)
-                pid="${d#/proc/}"
-                PIDS="$PIDS $pid"
-                ;;
+            */cz-doorman-lock|cz-doorman-lock) PIDS="$PIDS ${d#/proc/}" ;;
         esac
     done
     if [ -n "$PIDS" ]; then
         echo "$TS LOCK_PROCESS=present PIDS=$PIDS" >> "$LOG"
+        absent_streak=0
     else
         echo "$TS LOCK_PROCESS=absent" >> "$LOG"
+        if [ $(( $(date +%s) - START_TS )) -gt 25 ]; then
+            absent_streak=$((absent_streak + 1))
+        fi
     fi
-    # 每 4 秒落盘一次日志快照（即便中途异常，也能在磁盘上拿到最新日志）
-    if [ $((i % 4)) -eq 0 ]; then
+    if [ $((i % 5)) -eq 0 ] && [ -e /run/user/1000/cuarzo-login-lock.log ]; then
         cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock.log 2>/dev/null || true
-        cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock_user.log 2>/dev/null || true
-        ls -la /run/user/1000/ > /var/log/ci_guest_runtime_ls.txt 2>&1 || true
-        journalctl -b --no-pager -n 4000 > /var/log/ci_guest_journal_tail.log 2>/dev/null || true
+    fi
+    if [ "$absent_streak" -ge 6 ]; then
+        cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock.log 2>/dev/null || true
         cat /tmp/cuarzo-gpu-mode.log > /var/log/ci_guest_gpu_mode.log 2>/dev/null || true
+        journalctl -b -u plymouth-start.service -u plymouth-quit.service --no-pager > /var/log/ci_ply_verbose.log 2>&1 || true
+        ls -la /var/log/ > /var/log/ci_var_log_ls.txt 2>&1 || true
+        cp -L /var/log/plymouth-debug.log /var/log/ci_ply_debug_log.txt 2>/dev/null || true
         ls -la /sys/class/drm /dev/dri > /var/log/ci_guest_drm.txt 2>&1 || true
-        systemctl status plymouth-start.service plymouth-quit.service plymouth-quit-wait.service greetd.service --no-pager > /var/log/ci_ply_status.txt 2>&1 || true
-        journalctl -b -u plymouth-start.service -u plymouth-quit.service -u plymouth-quit-wait.service -u greetd.service --no-pager > /var/log/ci_ply_journal_grep.txt 2>&1 || true
-        sync
+        journalctl -b --no-pager > /var/log/ci_guest_journal_tail.log 2>&1 || true
+        touch /var/log/ci_watch_final_done
+        exit 0
     fi
     i=$((i + 1))
     sleep 1
 done
+# 超时兜底也落盘一次
+cp -L /run/user/1000/cuarzo-login-lock.log /var/log/ci_guest_lock.log 2>/dev/null || true
+journalctl -b -u plymouth-start.service -u plymouth-quit.service --no-pager > /var/log/ci_ply_verbose.log 2>&1 || true
+journalctl -b --no-pager > /var/log/ci_guest_journal_tail.log 2>&1 || true
+touch /var/log/ci_watch_final_done
 """
         sudo(["tee", f"{rootfs}/root/ci_lock_watch.sh"], input=watch_sh)
         sudo(["chmod", "0755", f"{rootfs}/root/ci_lock_watch.sh"])
@@ -341,9 +351,10 @@ WantedBy=multi-user.target
         sudo(["ln", "-sf", "/etc/systemd/system/cuarzo-ci-watch.service",
               f"{rootfs}/etc/systemd/system/multi-user.target.wants/cuarzo-ci-watch.service"])
 
-        sudo(["mkdir", "-p", f"{rootfs}/usr/lib/systemd/system/plymouth-quit.service.d"])
-        sudo(["tee", f"{rootfs}/usr/lib/systemd/system/plymouth-quit.service.d/90-ci-hold.conf"],
-             input="[Service]\nTimeoutSec=90\nExecStartPre=/bin/sleep 15\n")
+        # 测试专用：给 plymouth-start 加 --verbose 输出渲染器与主题诊断日志（不改用户补丁包）
+        sudo(["mkdir", "-p", f"{rootfs}/etc/systemd/system/plymouth-start.service.d"])
+        sudo(["tee", f"{rootfs}/etc/systemd/system/plymouth-start.service.d/90-ci-verbose.conf"],
+             input="[Service]\nExecStart=\nExecStart=/usr/sbin/plymouthd --mode=boot --pid-file=/run/plymouth/pid --attach-to-session --verbose\n")
 
         sudo(["ln", "-sf", "/usr/lib/systemd/system/graphical.target", f"{rootfs}/etc/systemd/system/default.target"])
         if not (Path(rootfs) / "etc/systemd/system/graphical.target.wants/greetd.service").exists():
@@ -519,15 +530,17 @@ def main():
 
     try:
         mon = QemuMonitor(mon_sock, timeout_s=60)
-        # 1. 抓 Plymouth（最多 75 秒；排除 TianoCore；找到稳定白底像素后多抓几秒取 best）
+        # 1. 高频抓 Plymouth（每 0.7s 一次，最多 40s），拼九宫格总览图一次审查所有画面变化
+        from PIL import ImageDraw
         start_ts = time.time()
         last_frame_path = out / "boot_latest_before_plymouth.png"
-        saved_hashes = set()
-        cand_idx = 0
+        saved_sigs = set()
+        candidates = []
         best_wc = 0
         best_frame = None
+        best_frame_info = ""
         first_hit_ts = None
-        while time.time() - start_ts < 75:
+        while time.time() - start_ts < 40:
             ppm = f"/tmp/qtest_frame_{os.getpid()}.ppm"
             im = mon.screendump(ppm)
             rm_f(ppm)
@@ -536,31 +549,44 @@ def main():
                 im.save(last_frame_path)
                 is_ply, br, wc, cr = analyze_plymouth_frame(im)
                 sig = hash(im.resize((64, 36)).tobytes())
-                if sig not in saved_hashes and cand_idx < 12 and t_rel < 60:
-                    saved_hashes.add(sig)
-                    im.save(out / f"ply_cand_{cand_idx:02d}_t{int(t_rel)}s_wc{wc}.png")
-                    cand_idx += 1
+                if sig not in saved_sigs and len(candidates) < 9:
+                    saved_sigs.add(sig)
+                    candidates.append((t_rel, wc, br, cr, im.copy()))
                 if is_ply:
                     if first_hit_ts is None:
                         first_hit_ts = time.time()
                     if wc >= best_wc:
                         best_wc = wc
                         best_frame = im.copy()
+                        best_frame_info = f"t={t_rel:.1f}s wc={wc} br={br} cr={cr}"
                     if time.time() - first_hit_ts >= 6:
                         break
-                elif first_hit_ts is not None and time.time() - first_hit_ts >= 15:
-                    break
-            time.sleep(1.2)
+            time.sleep(0.7)
 
+        # 生成九宫格拼图（标注序号/时间/中心白像素数），若不足9张用最后一帧补齐
+        cols, rows = 3, 3
+        cw, ch = 640, 400
+        montage = Image.new("RGB", (cols * cw, rows * ch), (30, 30, 30))
+        draw = ImageDraw.Draw(montage)
+        for idx in range(cols * rows):
+            gx, gy = (idx % cols) * cw, (idx // cols) * ch
+            item = candidates[idx] if idx < len(candidates) else (candidates[-1] if candidates else None)
+            if item is not None:
+                tr, wc, br, cr, frm = item
+                montage.paste(frm.resize((cw, ch)), (gx, gy))
+                draw.rectangle([gx, gy, gx + 300, gy + 22], fill=(0, 0, 0))
+                draw.text((gx + 4, gy + 4), f"#{idx} t={tr:.1f}s wc={wc} br={br}", fill=(255, 255, 0))
+        montage.save(out / "ply_montage.png")
+
+        candidate_ply = out / "01_boot_logo_plymouth.png"
         if best_frame is not None:
-            candidate = out / "01_boot_logo_plymouth.png"
-            best_frame.save(candidate)
-            plymouth_shot = str(candidate)
-            print(f"抓到 Plymouth 白苹果画面！best white_center={best_wc}", flush=True)
+            best_frame.save(candidate_ply)
+            plymouth_shot = str(candidate_ply)
+            print(f"抓到 Plymouth 白苹果画面！{best_frame_info}", flush=True)
         elif last_frame_path.exists():
-            shutil.copy2(last_frame_path, out / "01_boot_logo_plymouth.png")
+            shutil.copy2(last_frame_path, candidate_ply)
 
-        # 2. 等锁屏进程出现，分多个时间点截图（4s / 14s），看清是否只是慢或始终透明
+        # 2. 等锁屏进程出现，分 5s / 15s 两个时间点截图
         start_lock = time.time()
         t_first_present = None
         while time.time() - start_lock < 90:
@@ -574,7 +600,7 @@ def main():
 
         lock_paths = []
         if t_first_present is not None:
-            for label, target_delay in [("02a_lock_4s.png", 4), ("02b_lock_14s.png", 14)]:
+            for label, target_delay in [("02a_lock_5s.png", 5), ("02b_lock_15s.png", 15)]:
                 wait_s = target_delay - (time.time() - t_first_present)
                 if wait_s > 0:
                     time.sleep(wait_s)
@@ -591,9 +617,7 @@ def main():
         if best_lock[0] is not None:
             shutil.copy2(best_lock[0], lock_path)
 
-        # 记录发密码前的日志行数，只统计发密码之后的新增 absent，避免把锁屏自身重启误判成解锁
         pre_lines = len(read_text_from_disk(disk_img, "/var/log/ci_lock_watch.log").splitlines())
-
         print(f"开始输入密码 '{TEST_PASS}' + Enter...", flush=True)
         for ch in TEST_PASS:
             mon.sendkey(ch)
@@ -601,12 +625,10 @@ def main():
         time.sleep(0.6)
         mon.sendkey("ret")
 
-        # 4. 等待锁屏进程退出（密码验证通过解锁）
         start_u = time.time()
         while time.time() - start_u < 30:
             watch_log = read_text_from_disk(disk_img, "/var/log/ci_lock_watch.log")
             new_lines = watch_log.splitlines()[pre_lines:]
-            # 统计最后一段是否连续 >=4 条 absent（说明密码通过后持续退出，而非一闪而过）
             tail_absent = 0
             for l in reversed(new_lines):
                 if "LOCK_PROCESS=absent" in l:
@@ -619,13 +641,24 @@ def main():
                 break
             time.sleep(2)
 
-        time.sleep(6)
+        # 等观察器完成最终日志落盘（最多 30s）
+        wstart = time.time()
+        while time.time() - wstart < 30:
+            done_flag = read_text_from_disk(disk_img, "/var/log/ci_watch_final_done")
+            if done_flag is not None and "LOCK" not in done_flag:
+                # debugfs dump 空文件返回 False 时 read_text_from_disk 返回 ""，用单独 debugfs stat 更准：改用 ls 判断
+                pass
+            # 用 debugfs 判断文件是否存在
+            chk = sudo(["debugfs", "-R", "stat /var/log/ci_watch_final_done", disk_img], check=False)
+            if chk.returncode == 0 and "File not found" not in chk.stderr and "Inode:" in (chk.stdout + chk.stderr):
+                break
+            time.sleep(2)
+
+        time.sleep(5)
         unlock_path = out / "03_desktop_after_password.png"
         mon.screendump(f"/tmp/qtest_unlock_{os.getpid()}.ppm", unlock_path)
         rm_f(f"/tmp/qtest_unlock_{os.getpid()}.ppm")
 
-        # 多等 3 秒让 watcher 完成最后一轮日志落盘
-        time.sleep(3)
         mon.close()
         try:
             m2 = QemuMonitor(mon_sock, timeout_s=5)
@@ -643,16 +676,15 @@ def main():
             proc.kill()
             proc.wait()
 
-    # 关机完成后从干净的 ext4 提取 guest 内部取证日志
     for fname, guest_path in [
         ("ci_lock_watch.log", "/var/log/ci_lock_watch.log"),
         ("ci_guest_lock.log", "/var/log/ci_guest_lock.log"),
         ("ci_guest_journal_tail.log", "/var/log/ci_guest_journal_tail.log"),
         ("ci_guest_gpu_mode.log", "/var/log/ci_guest_gpu_mode.log"),
         ("ci_guest_drm.txt", "/var/log/ci_guest_drm.txt"),
-        ("ci_guest_runtime_ls.txt", "/var/log/ci_guest_runtime_ls.txt"),
-        ("ci_ply_status.txt", "/var/log/ci_ply_status.txt"),
-        ("ci_ply_journal_grep.txt", "/var/log/ci_ply_journal_grep.txt"),
+        ("ci_ply_verbose.log", "/var/log/ci_ply_verbose.log"),
+        ("ci_ply_debug_log.txt", "/var/log/ci_ply_debug_log.txt"),
+        ("ci_var_log_ls.txt", "/var/log/ci_var_log_ls.txt"),
     ]:
         txt = read_text_from_disk(disk_img, guest_path)
         (out / fname).write_text(txt if txt else "(not found in guest disk)\n")
@@ -686,7 +718,7 @@ def main():
     watch_log = (out / "ci_lock_watch.log").read_text(errors="replace")
     guest_lock_log = (out / "ci_guest_lock.log").read_text(errors="replace")
     report = [
-        "Cuarzo Clean OS 0.1.1 (r8 / t5) Patch - QEMU UEFI Disk Boot End-to-End Test Report",
+        "Cuarzo Clean OS 0.1.1 (r8 / t6) Patch - QEMU UEFI Disk Boot End-to-End Test Report",
         "=" * 64,
         f"Results: {results}",
         "",
