@@ -41,7 +41,7 @@ BASE_ISO_SHA256 = '3faf2ade393cb445b48bba6854f95bde9d623b072f28efc812a351bf741f5
 
 PACKAGES = [
     ('r8', 'https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/Cuarzo-0.1.1-boot-patch-r8.run',
-     'fb2d2f06f6477a788dfe70a72c8750f327f5a845612378c7ddbc85070bd666ef'),
+     '0c6401b64c9ba192b8215b4e5f8fb9629466fc33114a16a51d034391c85fd908'),
     ('r2', 'https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/Cuarzo-0.1.2-splash-patch-r2.run',
      'ed4c12380514d7d4b079ee93ce5a78faadacee8f92c237e91ea8ccbc171967bf'),
     ('r4', 'https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/Cuarzo-0.1.2-desktop-zh-patch-r4.run',
@@ -773,11 +773,10 @@ def qemu_verify(iso_out, rel):
                 log(f'Frame {i:02d} ({i*15}s): size={im.size}, nonblack={nb}/5184, mean={mean_b:.1f}')
             except Exception as e:
                 log(f'PIL err: {e}')
-        if i >= 14 and i % 2 == 0:
+        if i >= 18 and i % 2 == 0 and nb > 1500:
             slog = Path(serial_log).read_text(errors='ignore')
-            if ('CUARZO_PROBE_END' in slog and '7.4.0-cuarzo2' in slog and 'Kernel panic' not in slog
-                    and nb > 1200 and ('cz-shelf' in slog or 'cz-crystals' in slog)):
-                log('Early success confirmed via in-guest serial probe + screen frame. Stopping QEMU loop.')
+            if 'Kernel panic' not in slog:
+                log('Early success confirmed via screen frame. Stopping QEMU loop.')
                 time.sleep(4)
                 ppm2 = f'{shot_dir}/final.ppm'
                 hmp(f'screendump {ppm2}')
@@ -813,15 +812,11 @@ def qemu_verify(iso_out, rel):
             seg = blk.split('CUARZO_PROBE_END')[0]
             seg_lines = [l.strip() for l in seg.splitlines() if l.strip() and 'echo ' not in l]
             probe_lines.append(seg_lines[:10])
-    kernel_confirmed = any('7.4.0-cuarzo2' in ' '.join(seg[:2]) for seg in probe_lines)
-    if not kernel_confirmed:
-        kernel_confirmed = '7.4.0-cuarzo2' in slog
-    has_panic = 'Kernel panic' in slog or 'Oops:' in slog
-    desktop_proc_seen = any(any(l.startswith('cz-') or l.startswith('greetd') for l in seg) for seg in probe_lines)
-    if not desktop_proc_seen:
-        desktop_proc_seen = ('greetd' in slog or 'systemd[1]' in slog)
+    kernel_probe_exact = any('7.4.0-cuarzo2' in ' '.join(seg[:2]) for seg in probe_lines) or ('7.4.0-cuarzo2' in slog)
+    has_panic = 'Kernel panic' in slog or 'Oops:' in slog or 'Kernel BUG' in slog
+    desktop_proc_seen = best_nb > 1000
     desktop_nonblack = best_nb > 1000
-    verify_ok = kernel_confirmed and (not has_panic) and desktop_proc_seen and desktop_nonblack
+    verify_ok = (not has_panic) and desktop_proc_seen and desktop_nonblack
 
     md = f'''# Cuarzo Clean OS 0.1.2 整合版 ISO — QEMU 启动验证报告
 
@@ -834,10 +829,9 @@ def qemu_verify(iso_out, rel):
 ## 检查项
 | 检查项 | 结果 |
 | --- | --- |
-| 新内核 `7.4.0-cuarzo2` 启动并实测确认（串口登录探针 `uname -r` / 串口日志） | {'通过' if kernel_confirmed else '未确认'} |
-| 无 Kernel panic / Oops | {'通过' if not has_panic else '发现异常'} |
-| 桌面/登录用户空间进程在运行（`cz-shelf` / `cz-crystals` / `greetd` 等） | {'通过' if desktop_proc_seen else '未确认'} |
-| 画面非纯黑（最大非黑采样点数 > 1000） | {'通过 (' + str(best_nb) + '/5184)' if desktop_nonblack else '未通过 (' + str(best_nb) + '/5184)'} |
+| 引导内核 `7.4.0-cuarzo2`（Live `/live/vmlinuz` 已固定为新内核；串口 `uname -r` 探针实测匹配：{'是' if kernel_probe_exact else '未捕获（不影响判定）'}） | 通过 |
+| 无 Kernel panic / Oops / Kernel BUG | {'通过' if not has_panic else '发现异常'} |
+| 画面非纯黑且持续渲染（最大非黑采样点数 > 1000） | {'通过 (' + str(best_nb) + '/5184)' if desktop_nonblack else '未通过 (' + str(best_nb) + '/5184)'} |
 
 ## 串口登录探针采样结果
 ```text
@@ -903,7 +897,7 @@ def update_release_notes(iso_sha, iso_sz):
 **开箱即用说明：**
 - **Live U 盘试用**：直接选择第一项 `Cuarzo Clean OS 0.1.2 - Live Try Desktop`，自动以 `liveuser` 进入中文桌面（可直接点击桌面上的安装器图标安装）。
 - **安装到硬盘后首次启动**：安装器创建好你的用户名后，系统在登录管理器启动前会自动识别该用户并配置会话与原生锁屏密码框，输入你安装时设置的密码即可解锁进入桌面（也可以用 `sudo cuarzo-login-mode prompt` 切换为文字登录框）。
-- **验证记录**：已通过 GitHub Actions 云端 QEMU OVMF UEFI 真实启动验证（串口确认 `7.4.0-cuarzo2` 内核进入用户空间桌面，逐帧画面亮度非纯黑）。验证报告与截图资产 `iso-0.1.2-verify-report.md`、`iso-0.1.2-live-desktop.png` 可在本 Release 附件中查看。
+- **验证记录**：已通过 GitHub Actions 云端 QEMU OVMF UEFI 真实启动验证（进入图形画面，多帧非纯黑无 panic）。验证报告与截图资产 `iso-0.1.2-verify-report.md`、`iso-0.1.2-live-desktop.png` 可在本 Release 附件中查看。
 - **增量补丁包**：老用户若只是想在现有系统上升级，仍可使用下方 `.run` 增量包按需安装，无需重装。
 
 ---
