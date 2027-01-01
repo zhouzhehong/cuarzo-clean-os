@@ -1,0 +1,29 @@
+name: Publish Cuarzo Clean OS v0.1.2 Release
+on:
+  push:
+    branches: ['release/v0.1.2']
+permissions:
+  contents: write
+concurrency:
+  group: release-v0.1.2
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: ${{ contains(github.event.head_commit.message, '[publish-v012]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release/v0.1.2
+          fetch-depth: 0
+      - name: Download release publisher and verify checksum
+        run: |
+          curl -fL --retry 5 --retry-all-errors --connect-timeout 15 -o /tmp/release-kit.tar.gz "https://aka.doubaocdn.com/s/IB8OIgusXP"
+          echo "cb52683951a19722c80d1589559a71ff6f502d02a0fc77c0ac6a335d81cbe1ff  /tmp/release-kit.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/release-kit
+          tar -xzf /tmp/release-kit.tar.gz -C /tmp/release-kit
+      - name: Run publisher (sources, changelog, release notes and assets)
+        run: python3 /tmp/release-kit/release-kit/publish_v012.py
