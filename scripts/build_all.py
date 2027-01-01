@@ -80,7 +80,7 @@ try:
         'debootstrap squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin '
         'mtools dosfstools qemu-system-x86 qemu-system-modules-opengl libgl1-mesa-dri qemu-utils ovmf zstd xz-utils cpio '
         'ca-certificates curl gnupg bc bison flex libssl-dev libelf-dev kmod '
-        'python3-pil python3-yaml git')
+        'python3-pil python3-yaml')
     log('Disk after cleanup:\n' + out('df -h /'))
     log(f'nproc={out("nproc")}, mem={out("free -h | head -n2").replace(chr(10), " | ")}')
     log('KVM device exists: ' + str(os.path.exists('/dev/kvm')))
