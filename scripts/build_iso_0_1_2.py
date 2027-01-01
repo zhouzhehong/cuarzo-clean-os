@@ -86,8 +86,8 @@ def sha256_file(p):
     return h.hexdigest()
 
 
-def sh(cmd, check=True, timeout=1800):
-    return run(cmd, check=check, timeout=timeout)
+def sh(cmd, check=True, timeout=1800, quiet=False):
+    return run(cmd, check=check, timeout=timeout, quiet=quiet)
 
 
 def crun(cmd_str, check=True, timeout=1200, extra_env=''):
