@@ -33,12 +33,12 @@ jobs:
 
       - name: Ensure GitHub Release exists for build assets
         run: |
-          gh release view v0.1.1 || gh release create v0.1.1 --target "${{ github.sha }}" \
-            --title "Cuarzo Clean OS 0.1.1 — native Genie + Dock Wave" \
+          gh release view v0.1.2 || gh release create v0.1.2 --target "${{ github.sha }}" \
+            --title "Cuarzo Clean OS 0.1.2 — native Genie + Dock Wave" \
             --notes "Vanilla Linux 7.4 kernel + Debian 13 minbase + native Cuarzo desktop with the Genie minimize effect and Dock wave magnification. Includes a reversible patch .deb and one-command installer."
-          gh release delete-asset v0.1.1 build-failure-log.txt -y || true
+          gh release delete-asset v0.1.2 build-failure-log.txt -y || true
           echo "Build started at $(date -u)" > status.txt
-          gh release upload v0.1.1 --clobber status.txt
+          gh release upload v0.1.2 --clobber status.txt
 
       - name: Apply verified QoS and GPU build patches
         run: |
@@ -52,7 +52,7 @@ jobs:
           if [ -f patch.log ] && ! grep -q "FINAL_AUDIT with-block execution test PASSED" patch.log; then
             cp patch.log build-failure-log.txt || true
             echo "PATCH STEP FAILED - see build-failure-log.txt" > status.txt
-            gh release upload v0.1.1 --clobber build-failure-log.txt status.txt || true
+            gh release upload v0.1.2 --clobber build-failure-log.txt status.txt || true
           fi
 
       - name: Build kernel + rootfs + ISO + QEMU boot test
@@ -62,17 +62,17 @@ jobs:
           BPID=$!
           while kill -0 $BPID 2>/dev/null; do
             { date -u; echo "--- build.log tail ---"; tail -n 30 build.log; } > status.txt
-            gh release upload v0.1.1 --clobber status.txt || true
+            gh release upload v0.1.2 --clobber status.txt || true
             sleep 40
           done
           if ! wait $BPID; then
             echo "=== BUILD FAILED ===" > build-failure-log.txt
             tail -n 200 build.log >> build-failure-log.txt
-            gh release upload v0.1.1 --clobber build-failure-log.txt || true
+            gh release upload v0.1.2 --clobber build-failure-log.txt || true
             exit 1
           fi
           { date -u; echo "BUILD & QEMU STAGE SUCCEEDED"; tail -n 50 build.log; } > status.txt
-          gh release upload v0.1.1 --clobber status.txt
+          gh release upload v0.1.2 --clobber status.txt
 
       - name: Save prebuilt Linux 7.4 kernel cache even if later stages fail
         if: always()
@@ -85,15 +85,15 @@ jobs:
         if: success()
         run: |
           ls -lh out/
-          gh release upload v0.1.1 --clobber \
+          gh release upload v0.1.2 --clobber \
             out/Cuarzo-Clean-OS-0.1-amd64.iso \
             out/SHA256SUMS.txt \
             out/FINAL_AUDIT.txt \
             out/kernel-config-7.4-cuarzo \
             out/qemu_serial_tail.txt \
-            out/cuarzo-animation-patch_0.1.1-1_amd64.deb \
-            out/cuarzo-animation-patch_0.1.1-1_amd64.deb.sha256 \
+            out/cuarzo-animation-patch_0.1.2-1_amd64.deb \
+            out/cuarzo-animation-patch_0.1.2-1_amd64.deb.sha256 \
             out/install-cuarzo-animation-patch.sh \
             out/qemu_shots/*.png
           echo "SUCCESS - all assets uploaded" > status.txt
-          gh release upload v0.1.1 --clobber status.txt
+          gh release upload v0.1.2 --clobber status.txt
