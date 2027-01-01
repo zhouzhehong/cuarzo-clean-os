@@ -11,10 +11,10 @@ from pathlib import Path
 
 SHELF_SHA = "6b19324109a903814b3ea68212cba8882f21b2b7"
 CRYSTALS_SHA = "9e1b37959689f2d14102bb45ea931f033eb1d92a"
-PATCH_VERSION = "0.1.2-1"
+PATCH_VERSION = "0.1.3-1"
 PATCH_DEB = f"cuarzo-animation-patch_{PATCH_VERSION}_amd64.deb"
 REPO = "zhouzhehong/cuarzo-clean-os"
-RELEASE_TAG = "v0.1.2"
+RELEASE_TAG = "v0.1.3"
 
 
 def run(args: list[str], *, cwd: Path | None = None) -> str:
@@ -543,7 +543,7 @@ def build_patch(chroot_root: Path, output: Path) -> Path:
     for binary, component in (("cz-shelf", "Shelf"), ("cz-crystals", "Crystals")):
         built = chroot_root / "opt/cuarzo-animation-patch" / component / "build" / binary
         run(["sudo", "cp", str(built), str(bindir / binary)])
-        os.chmod(bindir / binary, 0o755)
+        run(["sudo", "chmod", "0755", str(bindir / binary)])
 
     debian = pkgroot / "DEBIAN"
     debian.mkdir()
