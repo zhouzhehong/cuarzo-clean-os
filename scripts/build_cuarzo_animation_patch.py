@@ -492,7 +492,7 @@ void MinimizeAnimation::drawGenie(SkCanvas &canvas, SkISize size) noexcept
         canvas.save();
         canvas.clipPath(clip, SkClipOp::kIntersect, true);
         canvas.concat(transform);
-        canvas.drawImageRect(image.get(), pixelRect, srcRect, SkSamplingOptions(SkFilterMode::kLinear));
+        canvas.drawImageRect(image.get(), srcRect, SkSamplingOptions(SkFilterMode::kLinear));
         canvas.restore();
     }
 }
