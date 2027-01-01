@@ -3,7 +3,7 @@
 // 目标：在不重装系统的前提下完成
 //   1. 离线安装 plymouth / dosfstools / e2fsprogs / cracklib-runtime / wamerican
 //   2. 部署 mintosh 风格黑底白 Logo 开机动画
-//   3. 启用 Cuarzo 原生锁屏 cz-doorman-lock 作为密码验证界面（可用 cuarzo-login-mode 切换）
+//   3. 启用 Cuarzo 自带锁屏 cz-doorman-lock 作为密码验证界面（可用 cuarzo-login-mode 切换）
 //   4. 安装新内核 7.4.0-cuarzo2（修复 fbcon 文字控制台 + I2C/Elan 触控板驱动），保留旧内核可回退
 //   5. 品牌信息改为 Cuarzo Clean OS，并严格校验 grub.cfg 包含新旧两个内核
 
@@ -42,14 +42,15 @@ fn log(msg: &str) {
     }
 }
 
-/// 清洗内核默认命令行：剔除失效的 resume= 休眠恢复参数与 nomodeset，保留 preempt=full 等原有参数，加入 quiet splash
+/// 清洗内核默认命令行：剔除失效的 resume= 休眠恢复参数与 nomodeset，保留 preempt=full 等原有参数，加入 quiet splash loglevel=3
 fn sanitize_cmdline_value(val: &str) -> String {
     let mut params: Vec<&str> = val
         .split_whitespace()
-        .filter(|p| *p != "nomodeset" && *p != "quiet" && *p != "splash" && !p.starts_with("resume="))
+        .filter(|p| *p != "nomodeset" && *p != "quiet" && *p != "splash" && *p != "loglevel=3" && !p.starts_with("resume=") && !p.starts_with("loglevel="))
         .collect();
     params.push("quiet");
     params.push("splash");
+    params.push("loglevel=3");
     params.join(" ")
 }
 
@@ -479,7 +480,7 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
         let _ = run_checked("同步旧内核 initramfs 开机动画", "update-initramfs", &["-u", "-k", "7.4.0-cuarzo"], &envs);
     }
 
-    // GRUB 配置：保留原 preempt=full / resume 参数，去掉 nomodeset，加入 quiet splash
+    // GRUB 配置：保留原 preempt=full 参数，去掉 resume= 与 nomodeset，加入 quiet splash loglevel=3
     log("更新 GRUB 引导配置（平时黑屏 3 秒静默进入 Logo 动画，按 Esc 可随时唤出菜单选旧内核）...");
     let grub_def = read_to_string_opt("/etc/default/grub");
     let mut grub_lines = Vec::new();
@@ -495,7 +496,7 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
         }
     }
     if !found_cmdline {
-        grub_lines.push("GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"".to_string());
+        grub_lines.push("GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash loglevel=3\"".to_string());
     }
     write_file("/etc/default/grub", &format!("{}\n", grub_lines.join("\n")), 0o644)?;
 
@@ -545,7 +546,7 @@ fn run_main(payload: &Path, lock_mode: bool, skip_space_check: bool) -> Result<(
         return Err("/boot/grub/grub.cfg 中未找到新内核启动项！已停止后续操作，请把日志发给作者。".to_string());
     }
 
-    // 更新 initramfs 所有内核以确保旧内核启动时也能读盘（顺带加上模块不会破坏旧内核）
+    // ---------- 8. 最终状态检查 ----------
     log("\n[8/8] 最终状态检查...");
     let (_, dpkg_ply) = run_cmd_raw("dpkg", &["-s", "plymouth"], &[]).unwrap_or((1, String::new()));
     let (_, dpkg_dos) = run_cmd_raw("dpkg", &["-s", "dosfstools"], &[]).unwrap_or((1, String::new()));
@@ -582,13 +583,13 @@ mod tests {
     #[test]
     fn removes_stale_resume_uuid() {
         let got = sanitize_cmdline_value("quiet resume=UUID=611a81d9-6bec-4eb9-91f0-290beb41bf9c preempt=full");
-        assert_eq!(got, "preempt=full quiet splash");
+        assert_eq!(got, "preempt=full quiet splash loglevel=3");
         assert!(!got.contains("resume="));
     }
 
     #[test]
     fn removes_nomodeset_keeps_splash() {
         let got = sanitize_cmdline_value("nomodeset quiet splash");
-        assert_eq!(got, "quiet splash");
+        assert_eq!(got, "quiet splash loglevel=3");
     }
 }
