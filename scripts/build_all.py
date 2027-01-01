@@ -80,7 +80,7 @@ try:
         'debootstrap squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin '
         'mtools dosfstools qemu-system-x86 qemu-system-modules-opengl libgl1-mesa-dri qemu-utils ovmf zstd xz-utils cpio '
         'ca-certificates curl gnupg bc bison flex libssl-dev libelf-dev kmod '
-        'python3-pil python3-yaml')
+        'python3-pil python3-yaml git')
     log('Disk after cleanup:\n' + out('df -h /'))
     log(f'nproc={out("nproc")}, mem={out("free -h | head -n2").replace(chr(10), " | ")}')
     log('KVM device exists: ' + str(os.path.exists('/dev/kvm')))
@@ -242,6 +242,15 @@ try:
         for mod in ['i915', 'iwlwifi', 'iwlmvm', 'virtio_gpu', 'usb_storage', 'xhci_hcd']:
             found = [l for l in lsinit.splitlines() if f'{mod}.ko' in l]
             log(f'initramfs check {mod}: {len(found)} -> {found[:1]}')
+    finally:
+        unmount_chroot()
+
+    # Build the patched native Shelf and Crystals executables from their exact OBS-pinned
+    # upstream commits. The overlay package diverts, rather than overwrites, the stock binaries.
+    log('=== Stage 3b: Build native Genie + Dock wave animation patch ===')
+    mount_chroot()
+    try:
+        run([sys.executable, 'scripts/build_cuarzo_animation_patch.py', '--chroot', CHROOT, '--out', OUT])
     finally:
         unmount_chroot()
 
