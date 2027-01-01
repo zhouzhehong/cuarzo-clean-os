@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cuarzo 0.1.1 补丁包 CI 端到端 QEMU 验证（t4 取证增强版）"""
+"""Cuarzo 0.1.1 补丁包 CI 端到端 QEMU 验证（t5 取证增强版）"""
 import os
 import re
 import shutil
@@ -314,6 +314,8 @@ while [ $(date +%s) -lt $END ]; do
         journalctl -b --no-pager -n 4000 > /var/log/ci_guest_journal_tail.log 2>/dev/null || true
         cat /tmp/cuarzo-gpu-mode.log > /var/log/ci_guest_gpu_mode.log 2>/dev/null || true
         ls -la /sys/class/drm /dev/dri > /var/log/ci_guest_drm.txt 2>&1 || true
+        systemctl status plymouth-start.service plymouth-quit.service plymouth-quit-wait.service greetd.service --no-pager > /var/log/ci_ply_status.txt 2>&1 || true
+        journalctl -b -u plymouth-start.service -u plymouth-quit.service -u plymouth-quit-wait.service -u greetd.service --no-pager > /var/log/ci_ply_journal_grep.txt 2>&1 || true
         sync
     fi
     i=$((i + 1))
@@ -324,23 +326,24 @@ done
         sudo(["chmod", "0755", f"{rootfs}/root/ci_lock_watch.sh"])
         wsvc = """[Unit]
 Description=CI lock watcher
-After=graphical.target
+After=systemd-journald.service local-fs.target
+Wants=systemd-journald.service
 
 [Service]
 Type=simple
 ExecStart=/root/ci_lock_watch.sh
 
 [Install]
-WantedBy=graphical.target
+WantedBy=multi-user.target
 """
         sudo(["tee", f"{rootfs}/etc/systemd/system/cuarzo-ci-watch.service"], input=wsvc)
-        sudo(["mkdir", "-p", f"{rootfs}/etc/systemd/system/graphical.target.wants"])
+        sudo(["mkdir", "-p", f"{rootfs}/etc/systemd/system/multi-user.target.wants"])
         sudo(["ln", "-sf", "/etc/systemd/system/cuarzo-ci-watch.service",
-              f"{rootfs}/etc/systemd/system/graphical.target.wants/cuarzo-ci-watch.service"])
+              f"{rootfs}/etc/systemd/system/multi-user.target.wants/cuarzo-ci-watch.service"])
 
         sudo(["mkdir", "-p", f"{rootfs}/usr/lib/systemd/system/plymouth-quit.service.d"])
         sudo(["tee", f"{rootfs}/usr/lib/systemd/system/plymouth-quit.service.d/90-ci-hold.conf"],
-             input="[Service]\nExecStartPre=/bin/sleep 20\n")
+             input="[Service]\nTimeoutSec=90\nExecStartPre=/bin/sleep 15\n")
 
         sudo(["ln", "-sf", "/usr/lib/systemd/system/graphical.target", f"{rootfs}/etc/systemd/system/default.target"])
         if not (Path(rootfs) / "etc/systemd/system/graphical.target.wants/greetd.service").exists():
@@ -505,7 +508,7 @@ def main():
     # /dev/console 取最后一个 console= 参数：让 tty0 在最后贴近真机，同时保留 ttyS0 收内核 printk
     proc, mon_sock = start_qemu(
         disk_img, vmlinuz_new, initrd_new,
-        "root=/dev/vda rw quiet splash preempt=full console=ttyS0 console=tty0",
+        "root=/dev/vda rw quiet splash loglevel=3 preempt=full console=ttyS0 console=tty0",
         str(out / "phase2_serial.log"), "/tmp/qtest_mon2.sock", prefer_gl=True,
     )
 
@@ -557,10 +560,10 @@ def main():
         elif last_frame_path.exists():
             shutil.copy2(last_frame_path, out / "01_boot_logo_plymouth.png")
 
-        # 2. 等锁屏进程出现，分多个时间点截图（4s / 12s / 22s），看清是否只是慢或始终透明
+        # 2. 等锁屏进程出现，分多个时间点截图（4s / 14s），看清是否只是慢或始终透明
         start_lock = time.time()
         t_first_present = None
-        while time.time() - start_lock < 150:
+        while time.time() - start_lock < 90:
             watch_log = read_text_from_disk(disk_img, "/var/log/ci_lock_watch.log")
             if "LOCK_PROCESS=present" in watch_log:
                 lock_seen_by_watcher = True
@@ -571,7 +574,7 @@ def main():
 
         lock_paths = []
         if t_first_present is not None:
-            for label, target_delay in [("02a_lock_4s.png", 4), ("02b_lock_12s.png", 12), ("02c_lock_22s.png", 22)]:
+            for label, target_delay in [("02a_lock_4s.png", 4), ("02b_lock_14s.png", 14)]:
                 wait_s = target_delay - (time.time() - t_first_present)
                 if wait_s > 0:
                     time.sleep(wait_s)
@@ -600,7 +603,7 @@ def main():
 
         # 4. 等待锁屏进程退出（密码验证通过解锁）
         start_u = time.time()
-        while time.time() - start_u < 45:
+        while time.time() - start_u < 30:
             watch_log = read_text_from_disk(disk_img, "/var/log/ci_lock_watch.log")
             new_lines = watch_log.splitlines()[pre_lines:]
             # 统计最后一段是否连续 >=4 条 absent（说明密码通过后持续退出，而非一闪而过）
@@ -616,12 +619,12 @@ def main():
                 break
             time.sleep(2)
 
-        time.sleep(10)
+        time.sleep(6)
         unlock_path = out / "03_desktop_after_password.png"
         mon.screendump(f"/tmp/qtest_unlock_{os.getpid()}.ppm", unlock_path)
         rm_f(f"/tmp/qtest_unlock_{os.getpid()}.ppm")
 
-        # 多等 2 秒让 watcher 完成最后一轮日志落盘
+        # 多等 3 秒让 watcher 完成最后一轮日志落盘
         time.sleep(3)
         mon.close()
         try:
@@ -648,6 +651,8 @@ def main():
         ("ci_guest_gpu_mode.log", "/var/log/ci_guest_gpu_mode.log"),
         ("ci_guest_drm.txt", "/var/log/ci_guest_drm.txt"),
         ("ci_guest_runtime_ls.txt", "/var/log/ci_guest_runtime_ls.txt"),
+        ("ci_ply_status.txt", "/var/log/ci_ply_status.txt"),
+        ("ci_ply_journal_grep.txt", "/var/log/ci_ply_journal_grep.txt"),
     ]:
         txt = read_text_from_disk(disk_img, guest_path)
         (out / fname).write_text(txt if txt else "(not found in guest disk)\n")
@@ -681,7 +686,7 @@ def main():
     watch_log = (out / "ci_lock_watch.log").read_text(errors="replace")
     guest_lock_log = (out / "ci_guest_lock.log").read_text(errors="replace")
     report = [
-        "Cuarzo Clean OS 0.1.1 (r7 / t4) Patch - QEMU UEFI Disk Boot End-to-End Test Report",
+        "Cuarzo Clean OS 0.1.1 (r8 / t5) Patch - QEMU UEFI Disk Boot End-to-End Test Report",
         "=" * 64,
         f"Results: {results}",
         "",

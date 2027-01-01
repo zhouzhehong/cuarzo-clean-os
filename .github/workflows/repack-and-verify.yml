@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: cuarzo-qemu-verify
+  cancel-in-progress: true
+
 jobs:
   verify-qemu:
     runs-on: ubuntu-24.04
