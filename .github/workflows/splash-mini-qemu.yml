@@ -18,13 +18,15 @@ jobs:
         with:
           ref: patch/qemu-verify
       - name: Run mini QEMU splash test
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p /tmp/mini_assets
-          cp .github/splash-mini/bundle.b64.* /tmp/mini_assets/
-          cp .github/splash-mini/run_mini_qemu.py /tmp/mini_assets/
-          cd /tmp/mini_assets
-          export GH_TOKEN="${{ github.token }}"
-          python3 run_mini_qemu.py 2>&1 | tee run.log
+          set -e
+          mkdir -p /tmp/mini_assets/src /tmp/mini_assets/run
+          cp .github/splash-mini/run_mini_qemu.py /tmp/mini_assets/src/
+          cp .github/splash-mini/ply_client.c /tmp/mini_assets/src/
+          cd /tmp/mini_assets/run
+          python3 ../src/run_mini_qemu.py 2>&1 | tee run.log
           cd mini_work
           cp ../run.log ./mini_run_console.log || true
           gh release upload v0.1.1 mini_report.txt mini_montage.png mini_01_splash.png mini_run_console.log --clobber || true
