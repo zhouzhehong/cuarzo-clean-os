@@ -25,6 +25,7 @@ jobs:
           set +e
           python3 -c "p='.github/splash-mini/src_bundle.b64';s=open(p).read();s=s[:4357]+'r'+s[4358:];open(p,'w').write(s)"
           python3 -c "p='.github/splash-mini/run_mini_qemu.py';s=open(p).read();old='\"qemu-system-x86_64\", \"-m\"';new='\"qemu-system-x86_64\", \"-cpu\", \"max\", \"-m\"';assert old in s;s=s.replace(old,new,1);open(p,'w').write(s)"
+          python3 -c "p='.github/splash-mini/run_mini_qemu.py';s=open(p).read();old='/lib/x86_64-linux-gnu/libc.so.6\", \"/lib/x86_64-linux-gnu/libgcc_s.so.1';new='/lib/x86_64-linux-gnu/libc.so.6\", \"/lib/x86_64-linux-gnu/libm.so.6\", \"/lib/x86_64-linux-gnu/libgcc_s.so.1';assert old in s;s=s.replace(old,new,1);open(p,'w').write(s)"
           sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 libdrm-dev busybox-static || true
           python3 -m pip install --quiet pillow 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow || true
           mkdir -p /tmp/mini_assets/run
