@@ -12,17 +12,17 @@
 
 ## 下载与校验
 
-- Release 页面：https://github.com/zhouzhehong/cuarzo-clean-os/releases/tag/v0.1.1
-- ISO 直链：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/Cuarzo-Clean-OS-0.1-amd64.iso
-- SHA256 校验值：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/SHA256SUMS.txt
-- 补丁包：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/cuarzo-animation-patch_0.1.1-1_amd64.deb
-- 补丁包 SHA256：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/cuarzo-animation-patch_0.1.1-1_amd64.deb.sha256
-- 纯净度审计报告：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/FINAL_AUDIT.txt
+- Release 页面：https://github.com/zhouzhehong/cuarzo-clean-os/releases/tag/v0.1.2
+- ISO 直链：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/Cuarzo-Clean-OS-0.1-amd64.iso
+- SHA256 校验值：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/SHA256SUMS.txt
+- 补丁包：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/cuarzo-animation-patch_0.1.2-1_amd64.deb
+- 补丁包 SHA256：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/cuarzo-animation-patch_0.1.2-1_amd64.deb.sha256
+- 纯净度审计报告：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/FINAL_AUDIT.txt
 
 已有 Cuarzo Clean OS 0.1 系统可用下面一条命令安装动画补丁；补丁安装完成后会自动重启。ISO 0.1.1 已预装同一补丁：
 
 ```bash
-tmp="$(mktemp)" && curl -fsSL https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/install-cuarzo-animation-patch.sh -o "$tmp" && sudo bash "$tmp"; rc=$?; rm -f "$tmp"; exit "$rc"
+tmp="$(mktemp)" && curl -fsSL https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/install-cuarzo-animation-patch.sh -o "$tmp" && sudo bash "$tmp"; rc=$?; rm -f "$tmp"; exit "$rc"
 ```
 
 补丁保留 Cuarzo 原生 Shelf / Crystals 组件，通过可卸载的 dpkg-divert overlay 部署；卸载补丁会恢复原始可执行文件。
