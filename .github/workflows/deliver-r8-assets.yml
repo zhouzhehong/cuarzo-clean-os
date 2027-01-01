@@ -1,0 +1,171 @@
+name: Deliver r8 assets only (self-cleaning)
+on:
+  push:
+    branches: ['release/v0.1.2']
+permissions:
+  contents: write
+concurrency:
+  group: deliver-r8-assets
+  cancel-in-progress: false
+jobs:
+  deliver:
+    if: ${{ contains(github.event.head_commit.message, '[deliver-r8-assets]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REL: v0.1.2
+    steps:
+      - name: Checkout release/v0.1.2
+        uses: actions/checkout@v4
+        with:
+          ref: release/v0.1.2
+          fetch-depth: 1
+      - name: Download r8 packages with multi-IP fallback and verify SHA256
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/r8pkg && cd /tmp/r8pkg
+
+          smart_dl() {
+            local out="$1" sha="$2"; shift 2
+            local urls=("$@")
+            rm -f "$out"
+            for u in "${urls[@]}"; do
+              echo "[try direct] $u"
+              if curl -fsSL --connect-timeout 8 --max-time 45 -o "$out" "$u" && echo "$sha  $out" | sha256sum -c -; then
+                return 0
+              fi
+              rm -f "$out"
+              local host
+              host=$(curl -s --max-time 10 -D - -o /dev/null "$u" | tr -d '\r' | sed -n 's/^[Ll]ocation: //p' | head -1 | python3 -c "import sys,urllib.parse;print(urllib.parse.urlparse(sys.stdin.read().strip()).hostname or '')")
+              if [ -z "$host" ]; then
+                host="aka.doubaocdn.com"
+              fi
+              echo "[resolve host] $host"
+              local ips
+              ips=$( (getent ahostsv4 "$host" || true) | awk '{print $1}' | sort -u )
+              echo "Candidate IPs: $ips"
+              # 先并发探测 TLS 握手可达的 IP（5秒超时）
+              local good_ips=""
+              for ip in $ips; do
+                (
+                  if curl -fsS --connect-timeout 4 --max-time 5 -o /dev/null --resolve "$host:443:$ip" "https://$host/" 2>/dev/null || \
+                     [ "$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 4 --max-time 5 --resolve "$host:443:$ip" "https://$host/" 2>/dev/null)" != "000" ]; then
+                    echo "$ip" >> /tmp/good_ips_$$
+                  fi
+                ) &
+              done
+              wait || true
+              if [ -f "/tmp/good_ips_$$" ]; then
+                good_ips=$(cat "/tmp/good_ips_$$" | sort -u)
+                rm -f "/tmp/good_ips_$$"
+              fi
+              echo "Reachable TLS IPs: $good_ips"
+              for ip in $good_ips $ips; do
+                echo "[try ip] $host -> $ip"
+                # 对短链域名做 IP 直连（若 host 非短链域名则直接用 IP resolve 短链所在 CDN 域名）
+                if curl -fsSL --connect-timeout 6 --max-time 45 --resolve "aka.doubaocdn.com:443:$ip" -o "$out" "$u" && echo "$sha  $out" | sha256sum -c -; then
+                  return 0
+                fi
+                rm -f "$out"
+                # 若重定向到 byteimg 域名，跟随重定向只对最后目标用 resolve 不便，改用把 Location URL 抓出来对目标域名 resolve
+                local loc
+                loc=$(curl -s --max-time 10 -D - -o /dev/null "$u" | tr -d '\r' | sed -n 's/^[Ll]ocation: //p' | head -1)
+                if [ -n "$loc" ]; then
+                  if curl -fsSL --connect-timeout 6 --max-time 45 --resolve "$host:443:$ip" -o "$out" "$loc" && echo "$sha  $out" | sha256sum -c -; then
+                    return 0
+                  fi
+                  rm -f "$out"
+                fi
+              done
+            done
+            return 1
+          }
+
+          smart_dl "Cuarzo-0.1.2-native-anim-patch-r8.run" "ac845fcc73dda52774705546f37f7c9bb5ab3d7f3d1e5a8b071b97946af75877" \
+            "https://aka.doubaocdn.com/s/876nBaqUEM" "https://aka.doubaocdn.com/s/QHF6XC4ee9"
+          smart_dl "Cuarzo-0.1.2-native-anim-source-r8.tar.gz" "e94f30d2551178dd24ef1bdcfa269776d77f92374c7df6a2d5fd0eaeef33a5ab" \
+            "https://aka.doubaocdn.com/s/MgK2ZNjwtD"
+
+          ls -la /tmp/r8pkg/
+
+          # 生成新的 SHA256SUMS（以远端现有资产哈希为准，追加/更新 r8 两项）
+          curl -fsSL --retry 3 -o old_sums.txt "https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/SHA256SUMS" || true
+          grep -v -E "native-anim-(patch|source)-r8" old_sums.txt > new_sums.txt || true
+          echo "ac845fcc73dda52774705546f37f7c9bb5ab3d7f3d1e5a8b071b97946af75877  Cuarzo-0.1.2-native-anim-patch-r8.run" >> new_sums.txt
+          echo "e94f30d2551178dd24ef1bdcfa269776d77f92374c7df6a2d5fd0eaeef33a5ab  Cuarzo-0.1.2-native-anim-source-r8.tar.gz" >> new_sums.txt
+          mv new_sums.txt SHA256SUMS
+          rm -f old_sums.txt
+      - name: Upload r8 assets and update release notes
+        run: |
+          set -euo pipefail
+          cd /tmp/r8pkg
+          gh release upload "$REL" --clobber \
+            Cuarzo-0.1.2-native-anim-patch-r8.run \
+            Cuarzo-0.1.2-native-anim-source-r8.tar.gz \
+            SHA256SUMS
+
+          curl -fsSL --retry 3 -o old_notes.md "https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/RELEASE-NOTES.md"
+          cat > r8_entry.md <<'EOF_R8'
+## 〇、r8 Dock 图标真实放大与最小化真透视漏斗修复（2027-01-01 最新增量更新，推荐覆盖安装）
+
+> **适用人群**：已安装 0.1.2 或装过 r5 / r6 / r7 动画补丁，遇到 **“Dock 玻璃条伸缩但图标没变大、放大或退出时卡死（鼠标移几下又恢复）”** 以及 **“最小化/还原动画跟之前一样、没有斜切漏斗效果”** 的用户。**直接覆盖安装 r8 即可，无需重装系统。**
+
+### r8 修复内容
+1. **Dock 图标真实放大 + 放大/退出不卡死（`Shelf` / `cz-shelf`）**
+   - 根因：r7 把 `item` 设为长方形并将 `icon` 脱离原生 `Relative + 100%` 跟随，只改了外层玻璃条宽度；同时在 `layoutEvent` 中重入布局并手动 `calculate()`，破坏 `MLayerSurface` 原生布局渲染顺序，加上原生 `updateInputRegion()` 清零扩展输入区导致鼠标移入上方图标误触发 `PointerLeave` 卡死循环。
+   - 修法：对齐 `penso/dock` `AppTile` 与原生 `DockItem::applySize` 契约，`DockItem` 直接作为边长 `iconSize * scale` 的正方形图标盒、底部对齐原生图标基线，`icon` 保持原生 `Relative + 100%` 由 `AKImageFrame` 绘制清晰贴图；移除 `layoutEvent` 重入与手动 `calculate()`，放大期间输入区向上扩展覆盖图标、退出完整复原原生布局与 `applyMetrics()`。
+2. **最小化/还原斜切漏斗真正生效（`Crystals` / `cz-crystals`）**
+   - 根因：r7 在透视矩阵下调用 `canvas.drawImageRect(...)`，Skia 对透视矩阵不做纹理采样而退化成普通矩形绘制，因此看起来“跟之前一样没有斜切”。
+   - 修法：严格按 `macos-genie` 原版 `geometry.js` 单应矩阵 `M = fromF * H * pre` 计算每片梯形目标四边形 `SkPath`，改用 `SkImage::makeShader` 局部矩阵做连续透视纹理采样，保留 `1px` 源重叠防缝与细描边，漏斗目标几何按原版静态锁定，保留原版 `EASE_IN_OUT_SINE` 缓动与 `TailFade` 淡出；已用同版本 `libcz-skia.so` 离线渲染 5 帧序列验证漏斗形状与收束位置正确。
+
+### r8 包信息
+| 文件名 | 大小 | SHA-256 | 说明 |
+| --- | --- | --- | --- |
+| `Cuarzo-0.1.2-native-anim-patch-r8.run` | 2399629 字节（约 2.29 MB） | `ac845fcc73dda52774705546f37f7c9bb5ab3d7f3d1e5a8b071b97946af75877` | r8 动画与 Dock 修复增量安装包（内含 r4 中文 Dock 菜单，不影响顶栏/桌面/日期汉化） |
+| `Cuarzo-0.1.2-native-anim-source-r8.tar.gz` | 399455 字节 | `e94f30d2551178dd24ef1bdcfa269776d77f92374c7df6a2d5fd0eaeef33a5ab` | r8 完整对应源码包（含完整源码树、r7→r8 差异补丁与编译说明） |
+
+### 一键安装 r8（终端粘贴执行，覆盖 r5 / r6 / r7）
+```bash
+curl -fL --retry 3 -o /tmp/cz-r8.run "https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.2/Cuarzo-0.1.2-native-anim-patch-r8.run" && echo "ac845fcc73dda52774705546f37f7c9bb5ab3d7f3d1e5a8b071b97946af75877  /tmp/cz-r8.run" | sha256sum -c - && sudo sh /tmp/cz-r8.run; rm -f /tmp/cz-r8.run
+```
+- 装完请**注销当前桌面重新登录或重启电脑**。
+- 回滚：`sudo /usr/local/sbin/cuarzo-anim-rollback` 固定恢复到干净的“r4 中文 Dock（无放大）+ 原版缩放动画”，不影响中文顶栏/桌面/日期。
+- 源码已同步：`zhouzhehong/Shelf`（`main`）与 `zhouzhehong/Crystals`（`main`）的对应源文件 SHA-256 与编译源一致。
+
+### 如实范围说明
+- 最小化动画当前使用窗口开始变形时的快照纹理（`Snapshot::Toplevel`），尚未改为 `macos-genie` 的实时窗口 Live clone 克隆模式；`harbour` Poof 参数逐项对齐、`MacOSDock` `magnification.ts` 备选放大镜切换，以及参考仓库未包含的系统其它动画本次未改动。
+- **完整 ISO 镜像本次未重新打包**：`v0.1.2` 的 ISO 内预装仍为首次发布时的动画版本，ISO 新装系统后覆盖安装 r8 增量包即可获得本次修复效果。
+
+---
+
+EOF_R8
+          python3 - <<'PY'
+          from pathlib import Path
+          old = Path('old_notes.md').read_text(encoding='utf-8')
+          entry = Path('r8_entry.md').read_text(encoding='utf-8')
+          if '## 〇、r8 Dock 图标真实放大' not in old:
+              old = old.replace('## 〇、r7 动画与 Dock 放大卡死修复（2027-01-01 最新增量更新，推荐覆盖安装）', '## 〇、r7 动画与 Dock 放大卡死修复（历史版本）')
+              old = old.replace('## 〇、r6 原生动画与 Dock 图标修复（2027-01-01 最新增量更新，推荐覆盖安装）', '## 〇、r6 原生动画与 Dock 图标修复（历史版本）')
+              marker = '\n---\n\n'
+              pos = old.find(marker)
+              if pos != -1:
+                  idx = pos + len(marker)
+                  new_notes = old[:idx] + entry + '\n' + old[idx:]
+              else:
+                  new_notes = entry + '\n' + old
+          else:
+              new_notes = old
+          Path('new_notes.md').write_text(new_notes, encoding='utf-8')
+PY
+          gh release edit "$REL" --title "Cuarzo Clean OS 0.1.2 — 开机动画重写、全局汉化与原生动画" --notes-file new_notes.md
+          gh release upload "$REL" --clobber new_notes.md
+          cp new_notes.md "$GITHUB_WORKSPACE/RELEASE-NOTES-r8.md"
+      - name: Clean up repo temp files and self-delete workflow
+        run: |
+          set +e
+          cd "$GITHUB_WORKSPACE"
+          git rm -f .github/workflows/deliver-r8-assets.yml .github/workflows/release-v012-publish.yml .github/workflows/publish-r8-once.yml debug-r8.log publish-log.txt publish-console.log publish-status.json || true
+          git add -A
+          git commit -m "chore: cleanup temporary release workflows after r8 delivery [skip ci]" || true
+          git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git HEAD:release/v0.1.2 || true
