@@ -30,7 +30,8 @@ jobs:
           tail -n 60 run.log
           for f in mini_work/mini_report.txt mini_work/mini_montage.png mini_work/mini_01_splash.png mini_run_console.log; do
             if [ -f "$f" ]; then
-              gh release upload v0.1.1 "$f" --clobber || true
+              gh release upload -R zhouzhehong/cuarzo-clean-os v0.1.1 "$f" --clobber
+              echo "upload $f rc=$?"
             fi
           done
           exit 0
