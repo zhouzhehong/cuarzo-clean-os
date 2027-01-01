@@ -1,391 +1,0 @@
-=== date ===
-Fri Jan  1 15:27:21 UTC 2027
-=== downloading kit ===
-  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
-                                 Dload  Upload   Total   Spent    Left  Speed
-  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0* Host aka.doubaocdn.com:443 was resolved.
-* IPv6: 2404:2280:180:0:3::d, 2404:2280:180:0:3::c
-* IPv4: 163.181.246.191, 163.181.246.192, 163.181.246.254, 163.181.246.222, 163.181.246.195, 163.181.246.189, 163.181.246.193, 163.181.246.194
-  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0*   Trying 163.181.246.191:443...
-* Connected to aka.doubaocdn.com (163.181.246.191) port 443
-* ALPN: curl offers h2,http/1.1
-} [5 bytes data]
-* TLSv1.3 (OUT), TLS handshake, Client hello (1):
-} [512 bytes data]
-*  CAfile: /etc/ssl/certs/ca-certificates.crt
-*  CApath: /etc/ssl/certs
-{ [5 bytes data]
-* TLSv1.3 (IN), TLS handshake, Server hello (2):
-{ [122 bytes data]
-* TLSv1.3 (IN), TLS handshake, Encrypted Extensions (8):
-{ [19 bytes data]
-* TLSv1.3 (IN), TLS handshake, Certificate (11):
-{ [3692 bytes data]
-* TLSv1.3 (IN), TLS handshake, CERT verify (15):
-{ [264 bytes data]
-* TLSv1.3 (IN), TLS handshake, Finished (20):
-{ [36 bytes data]
-* TLSv1.3 (OUT), TLS change cipher, Change cipher spec (1):
-} [1 bytes data]
-* TLSv1.3 (OUT), TLS handshake, Finished (20):
-} [36 bytes data]
-* SSL connection using TLSv1.3 / TLS_AES_128_GCM_SHA256 / X25519 / RSASSA-PSS
-* ALPN: server accepted h2
-* Server certificate:
-*  subject: CN=*.doubaocdn.com
-*  start date: Dec  7 00:00:00 2026 GMT
-*  expire date: Jun 23 23:59:59 2027 GMT
-*  subjectAltName: host "aka.doubaocdn.com" matched cert's "*.doubaocdn.com"
-*  issuer: C=US; O=DigiCert Inc; OU=www.digicert.com; CN=GeoTrust TLS RSA CA G1
-*  SSL certificate verify ok.
-*   Certificate level 0: Public key type RSA (2048/112 Bits/secBits), signed using sha256WithRSAEncryption
-*   Certificate level 1: Public key type RSA (2048/112 Bits/secBits), signed using sha256WithRSAEncryption
-*   Certificate level 2: Public key type RSA (2048/112 Bits/secBits), signed using sha256WithRSAEncryption
-} [5 bytes data]
-* using HTTP/2
-* [HTTP/2] [1] OPENED stream for https://aka.doubaocdn.com/s/F95BMGZkCH
-* [HTTP/2] [1] [:method: GET]
-* [HTTP/2] [1] [:scheme: https]
-* [HTTP/2] [1] [:authority: aka.doubaocdn.com]
-* [HTTP/2] [1] [:path: /s/F95BMGZkCH]
-* [HTTP/2] [1] [user-agent: curl/8.5.0]
-* [HTTP/2] [1] [accept: */*]
-} [5 bytes data]
-> GET /s/F95BMGZkCH HTTP/2
-> Host: aka.doubaocdn.com
-> User-Agent: curl/8.5.0
-> Accept: */*
-> 
-{ [5 bytes data]
-* TLSv1.3 (IN), TLS handshake, Newsession Ticket (4):
-{ [273 bytes data]
-* TLSv1.3 (IN), TLS handshake, Newsession Ticket (4):
-{ [273 bytes data]
-* old SSL session ID is stale, removing
-{ [5 bytes data]
-< HTTP/2 302 
-< server: Tengine
-< content-type: application/json
-< content-length: 2
-< location: https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D
-< date: Fri, 01 Jan 2027 15:27:21 GMT
-< cache-control: public, max-age=604800
-< x-tt-logid: 202701012327210E98068681A621A04149
-< server-timing: inner; dur=8,tt_agw; dur=5
-< strict-transport-security: max-age=31536000; includeSubDomains
-< x-tt-trace-host: 01a4e7e9145d2815863641957d6cff91a08f24dcead4c9402a237432b730317912a2aa83eb6402c0e5fd91e7382d4fe126c7495cb1b9f3bd3ff1e59d821f35d12c861302d2bdd114214c87c216eb1d24d68a30cc54a3a920a167565ce3b31b38440e9e99cdacbab8911d41310986ba84dc
-< x-tt-trace-tag: id=03;cdn-cache=miss;type=dyn
-< x-tt-trace-id: 00-2701012327210E98068681A621A04149-09C9B97708AD4994-00
-< x-tt-timestamp: 1798817241.877
-< via: ens-cache48.l2eo166-18[98,0], ens-cache16.us33[296,0]
-< server-timing: cdn-cache;desc=MISS,edge;dur=198,origin;dur=98
-< timing-allow-origin: *
-< eagleid: a3b5f6a417988172416882278e
-< 
-* Ignoring the response-body
-100     2  100     2    0     0      2      0  0:00:01 --:--:--  0:00:01     2
-* Connection #0 to host aka.doubaocdn.com left intact
-* Issue another request to this URL: 'https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D'
-  0     0    0     0    0     0      0      0 --:--:--  0:00:01 --:--:--     0* Host p26-flow-sign.byteimg.com:443 was resolved.
-* IPv6: (none)
-* IPv4: 39.137.201.180, 39.137.203.118, 39.137.216.117, 39.137.227.114, 39.137.235.178, 39.137.237.216, 39.136.131.37, 39.136.220.59, 39.137.21.118, 39.137.99.151, 39.137.103.181, 39.137.129.62
-*   Trying 39.137.201.180:443...
-* Connected to p26-flow-sign.byteimg.com (39.137.201.180) port 443
-* ALPN: curl offers h2,http/1.1
-} [5 bytes data]
-* TLSv1.3 (OUT), TLS handshake, Client hello (1):
-} [512 bytes data]
-*  CAfile: /etc/ssl/certs/ca-certificates.crt
-*  CApath: /etc/ssl/certs
-  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:03 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:04 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:05 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:06 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:07 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:08 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:09 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:10 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:11 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:12 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:13 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:14 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:15 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:17 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:18 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:19 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:20 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:21 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:22 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:23 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:24 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:25 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:26 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:27 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:28 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:29 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:30 --:--:--     0* SSL connection timeout
-  0     0    0     0    0     0      0      0 --:--:--  0:00:30 --:--:--     0
-* Closing connection
-curl: (28) SSL connection timeout
-Warning: Problem : timeout. Will retry in 1 seconds. 5 retries left.
-* Found bundle for host: 0x5608191dab20 [can multiplex]
-* Re-using existing connection with host aka.doubaocdn.com
-  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0* [HTTP/2] [3] OPENED stream for https://aka.doubaocdn.com/s/F95BMGZkCH
-* [HTTP/2] [3] [:method: GET]
-* [HTTP/2] [3] [:scheme: https]
-* [HTTP/2] [3] [:authority: aka.doubaocdn.com]
-* [HTTP/2] [3] [:path: /s/F95BMGZkCH]
-* [HTTP/2] [3] [user-agent: curl/8.5.0]
-* [HTTP/2] [3] [accept: */*]
-} [5 bytes data]
-> GET /s/F95BMGZkCH HTTP/2
-> Host: aka.doubaocdn.com
-> User-Agent: curl/8.5.0
-> Accept: */*
-> 
-{ [5 bytes data]
-< HTTP/2 302 
-< server: Tengine
-< content-type: application/json
-< content-length: 2
-< location: https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D
-< date: Fri, 01 Jan 2027 15:27:53 GMT
-< cache-control: public, max-age=604800
-< x-tt-logid: 2027010123275317D1186E8114CE0E9AD3
-< server-timing: inner; dur=14,tt_agw; dur=4
-< strict-transport-security: max-age=31536000; includeSubDomains
-< x-tt-trace-host: 012e1b24f2ec37b5c28621b1a025d9341cebf71b4eaf6a8f97ef1b9202af60755a9720cf38d2ad20445eb9550e713e32bc600b53777af3d5d5e40b3a0e3ae660362a37fcb11d0a63d69aed54f271c3fc88f7e49e814263f86ee21b08d913586e33
-< x-tt-trace-tag: id=03;cdn-cache=miss;type=dyn
-< x-tt-trace-id: 00-27010123275317D1186E8114CE0E9AD3-2E8A983C62EC29DC-00
-< x-tt-timestamp: 1798817273.255
-< via: cache40.l2ea120-8[109,0], ens-cache16.us33[333,0]
-< server-timing: cdn-cache;desc=MISS,edge;dur=224,origin;dur=109
-< timing-allow-origin: *
-< eagleid: a3b5f6a417988172730557613e
-< 
-* Ignoring the response-body
-100     2  100     2    0     0      5      0 --:--:-- --:--:-- --:--:--     5
-* Connection #0 to host aka.doubaocdn.com left intact
-* Issue another request to this URL: 'https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D'
-* Hostname p26-flow-sign.byteimg.com was found in DNS cache
-*   Trying 39.137.201.180:443...
-* Connected to p26-flow-sign.byteimg.com (39.137.201.180) port 443
-* ALPN: curl offers h2,http/1.1
-} [5 bytes data]
-* TLSv1.3 (OUT), TLS handshake, Client hello (1):
-} [512 bytes data]
-*  CAfile: /etc/ssl/certs/ca-certificates.crt
-*  CApath: /etc/ssl/certs
-  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:01 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:03 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:04 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:05 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:06 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:07 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:08 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:09 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:10 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:11 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:12 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:13 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:14 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:16 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:17 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:18 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:19 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:20 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:21 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:22 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:23 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:24 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:25 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:26 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:27 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:28 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:29 --:--:--     0* SSL connection timeout
-  0     0    0     0    0     0      0      0 --:--:--  0:00:30 --:--:--     0
-* Closing connection
-curl: (28) SSL connection timeout
-Warning: Problem : timeout. Will retry in 2 seconds. 4 retries left.
-* Found bundle for host: 0x5608191dab20 [can multiplex]
-* Re-using existing connection with host aka.doubaocdn.com
-  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0* [HTTP/2] [5] OPENED stream for https://aka.doubaocdn.com/s/F95BMGZkCH
-* [HTTP/2] [5] [:method: GET]
-* [HTTP/2] [5] [:scheme: https]
-* [HTTP/2] [5] [:authority: aka.doubaocdn.com]
-* [HTTP/2] [5] [:path: /s/F95BMGZkCH]
-* [HTTP/2] [5] [user-agent: curl/8.5.0]
-* [HTTP/2] [5] [accept: */*]
-} [5 bytes data]
-> GET /s/F95BMGZkCH HTTP/2
-> Host: aka.doubaocdn.com
-> User-Agent: curl/8.5.0
-> Accept: */*
-> 
-{ [5 bytes data]
-< HTTP/2 302 
-< server: Tengine
-< content-type: application/json
-< content-length: 2
-< location: https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D
-< date: Fri, 01 Jan 2027 15:28:25 GMT
-< cache-control: public, max-age=604800
-< x-tt-logid: 2027010123282589D4BC88DCEAA4A6FEA0
-< server-timing: inner; dur=19,tt_agw; dur=6
-< strict-transport-security: max-age=31536000; includeSubDomains
-< x-tt-trace-host: 01a4e7e9145d2815863641957d6cff91a025204d963a28e0e8eceee874b0c94292b274019f754dbf4684cdd22bbd9fcad0cf8a41e122847af60a5340ec3ba82dda0079ec81921de5c4f7850ac1ee34640f184f9b1e9c9873b2efa8425dbbbfc421b852f0f3ac3ab1fd2e7040de855d966d
-< x-tt-trace-tag: id=03;cdn-cache=miss;type=dyn
-< x-tt-trace-id: 00-27010123282589D4BC88DCEAA4A6FEA0-7305DC526C0B933E-00
-< x-tt-timestamp: 1798817305.681
-< via: ens-cache16.l2eo166-18[136,0], ens-cache16.us33[353,0]
-< server-timing: cdn-cache;desc=MISS,edge;dur=217,origin;dur=136
-< timing-allow-origin: *
-< eagleid: a3b5f6a417988173054567515e
-< 
-* Ignoring the response-body
-100     2  100     2    0     0      4      0 --:--:-- --:--:-- --:--:--     4100     2  100     2    0     0      4      0 --:--:-- --:--:-- --:--:--     4
-* Connection #0 to host aka.doubaocdn.com left intact
-* Issue another request to this URL: 'https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D'
-* Host p26-flow-sign.byteimg.com:443 was resolved.
-* IPv6: (none)
-* IPv4: 39.137.237.216, 39.136.131.37, 39.136.220.59, 39.137.21.118, 39.137.99.151, 39.137.103.181, 39.137.129.62, 39.137.201.180, 39.137.203.118, 39.137.216.117, 39.137.227.114, 39.137.235.178
-*   Trying 39.137.237.216:443...
-* Connected to p26-flow-sign.byteimg.com (39.137.237.216) port 443
-* ALPN: curl offers h2,http/1.1
-} [5 bytes data]
-* TLSv1.3 (OUT), TLS handshake, Client hello (1):
-} [512 bytes data]
-*  CAfile: /etc/ssl/certs/ca-certificates.crt
-*  CApath: /etc/ssl/certs
-  0     0    0     0    0     0      0      0 --:--:--  0:00:01 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:03 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:04 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:05 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:06 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:07 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:08 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:09 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:10 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:11 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:12 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:13 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:14 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:15 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:16 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:17 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:18 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:19 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:20 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:21 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:22 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:23 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:24 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:25 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:26 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:27 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:28 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:29 --:--:--     0* SSL connection timeout
-  0     0    0     0    0     0      0      0 --:--:--  0:00:30 --:--:--     0
-* Closing connection
-curl: (28) SSL connection timeout
-Warning: Problem : timeout. Will retry in 4 seconds. 3 retries left.
-* Found bundle for host: 0x5608191dab20 [can multiplex]
-* Re-using existing connection with host aka.doubaocdn.com
-  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0* [HTTP/2] [7] OPENED stream for https://aka.doubaocdn.com/s/F95BMGZkCH
-* [HTTP/2] [7] [:method: GET]
-* [HTTP/2] [7] [:scheme: https]
-* [HTTP/2] [7] [:authority: aka.doubaocdn.com]
-* [HTTP/2] [7] [:path: /s/F95BMGZkCH]
-* [HTTP/2] [7] [user-agent: curl/8.5.0]
-* [HTTP/2] [7] [accept: */*]
-} [5 bytes data]
-> GET /s/F95BMGZkCH HTTP/2
-> Host: aka.doubaocdn.com
-> User-Agent: curl/8.5.0
-> Accept: */*
-> 
-{ [5 bytes data]
-< HTTP/2 302 
-< server: Tengine
-< content-type: application/json
-< content-length: 2
-< location: https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D
-< date: Fri, 01 Jan 2027 15:29:00 GMT
-< cache-control: public, max-age=604800
-< x-tt-logid: 2027010123290027EE7E3A1D0E509F85D7
-< server-timing: inner; dur=10,tt_agw; dur=6
-< strict-transport-security: max-age=31536000; includeSubDomains
-< x-tt-trace-host: 01a4e7e9145d2815863641957d6cff91a0a748125086ba55790dd5d50252e551631e1beb5b8c6b2e60da184a1826fe08ccf5aa4608ebafc6fb358f3dd19934a58a51701ccee536c32e53491f499356b43c82f780486d490aec0fd7544753244272
-< x-tt-trace-tag: id=03;cdn-cache=miss;type=dyn
-< x-tt-trace-id: 00-27010123290027EE7E3A1D0E509F85D7-60F110672A51B92E-00
-< x-tt-timestamp: 1798817340.086
-< via: cache33.l2eo166-13[111,0], ens-cache16.us33[316,0]
-< server-timing: cdn-cache;desc=MISS,edge;dur=205,origin;dur=111
-< timing-allow-origin: *
-< eagleid: a3b5f6a417988173398777515e
-< 
-* Ignoring the response-body
-100     2  100     2    0     0      5      0 --:--:-- --:--:-- --:--:--     5
-* Connection #0 to host aka.doubaocdn.com left intact
-* Issue another request to this URL: 'https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D'
-* Hostname p26-flow-sign.byteimg.com was found in DNS cache
-*   Trying 39.137.237.216:443...
-* Connected to p26-flow-sign.byteimg.com (39.137.237.216) port 443
-* ALPN: curl offers h2,http/1.1
-} [5 bytes data]
-* TLSv1.3 (OUT), TLS handshake, Client hello (1):
-} [512 bytes data]
-*  CAfile: /etc/ssl/certs/ca-certificates.crt
-*  CApath: /etc/ssl/certs
-  0     0    0     0    0     0      0      0 --:--:--  0:00:01 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:03 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:04 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:05 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:06 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:07 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:08 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:09 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:10 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:11 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:12 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:13 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:14 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:15 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:16 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:17 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:18 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:19 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:20 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:21 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:22 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:23 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:24 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:25 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:26 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:27 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:28 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:29 --:--:--     0* SSL connection timeout
-  0     0    0     0    0     0      0      0 --:--:--  0:00:30 --:--:--     0
-* Closing connection
-curl: (28) SSL connection timeout
-Warning: Problem : timeout. Will retry in 8 seconds. 2 retries left.
-* Found bundle for host: 0x5608191dab20 [can multiplex]
-* Re-using existing connection with host aka.doubaocdn.com
-  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0* [HTTP/2] [9] OPENED stream for https://aka.doubaocdn.com/s/F95BMGZkCH
-* [HTTP/2] [9] [:method: GET]
-* [HTTP/2] [9] [:scheme: https]
-* [HTTP/2] [9] [:authority: aka.doubaocdn.com]
-* [HTTP/2] [9] [:path: /s/F95BMGZkCH]
-* [HTTP/2] [9] [user-agent: curl/8.5.0]
-* [HTTP/2] [9] [accept: */*]
-} [5 bytes data]
-> GET /s/F95BMGZkCH HTTP/2
-> Host: aka.doubaocdn.com
-> User-Agent: curl/8.5.0
-> Accept: */*
-> 
-{ [5 bytes data]
-< HTTP/2 302 
-< server: Tengine
-< content-type: application/json
-< content-length: 2
-< location: https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D
-< date: Fri, 01 Jan 2027 15:29:38 GMT
-< cache-control: public, max-age=604800
-< x-tt-logid: 202701012329382E7323E98EABEDAB3F57
-< server-timing: inner; dur=13,tt_agw; dur=5
-< strict-transport-security: max-age=31536000; includeSubDomains
-< x-tt-trace-host: 01a4e7e9145d2815863641957d6cff91a0d3aa5bb416eb1a7ced0176d5a7d0795436b8d7e495c8998e5afacbf1f59f5aca3baceb524dfd7d2f30cb6cba1a1dac48543589097706e0d476e808f4000bf352afcff415f1628b50095db2bb934aede1
-< x-tt-trace-tag: id=03;cdn-cache=miss;type=dyn
-< x-tt-trace-id: 00-2701012329382E7323E98EABEDAB3F57-4A2A653D6B1C6757-00
-< x-tt-timestamp: 1798817378.475
-< via: ens-cache6.l2eo166-18[123,0], ens-cache16.us33[318,0]
-< server-timing: cdn-cache;desc=MISS,edge;dur=195,origin;dur=123
-< timing-allow-origin: *
-< eagleid: a3b5f6a417988173782677501e
-< 
-* Ignoring the response-body
-100     2  100     2    0     0      5      0 --:--:-- --:--:-- --:--:--     5100     2  100     2    0     0      5      0 --:--:-- --:--:-- --:--:--     5
-* Connection #0 to host aka.doubaocdn.com left intact
-* Issue another request to this URL: 'https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D'
-* Host p26-flow-sign.byteimg.com:443 was resolved.
-* IPv6: (none)
-* IPv4: 39.137.103.181, 39.137.129.62, 39.137.201.180, 39.137.203.118, 39.137.216.117, 39.137.227.114, 39.137.235.178, 39.137.237.216, 39.136.131.37, 39.136.220.59, 39.137.21.118, 39.137.99.151
-*   Trying 39.137.103.181:443...
-* Connected to p26-flow-sign.byteimg.com (39.137.103.181) port 443
-* ALPN: curl offers h2,http/1.1
-} [5 bytes data]
-* TLSv1.3 (OUT), TLS handshake, Client hello (1):
-} [512 bytes data]
-*  CAfile: /etc/ssl/certs/ca-certificates.crt
-*  CApath: /etc/ssl/certs
-  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:03 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:04 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:05 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:06 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:07 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:08 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:09 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:10 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:11 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:12 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:13 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:14 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:15 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:15 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:16 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:17 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:18 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:19 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:20 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:21 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:22 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:23 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:24 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:25 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:26 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:27 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:28 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:29 --:--:--     0* SSL connection timeout
-  0     0    0     0    0     0      0      0 --:--:--  0:00:30 --:--:--     0
-* Closing connection
-curl: (28) SSL connection timeout
-Warning: Problem : timeout. Will retry in 16 seconds. 1 retries left.
-* Found bundle for host: 0x5608191dab20 [can multiplex]
-* Re-using existing connection with host aka.doubaocdn.com
-  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0* [HTTP/2] [11] OPENED stream for https://aka.doubaocdn.com/s/F95BMGZkCH
-* [HTTP/2] [11] [:method: GET]
-* [HTTP/2] [11] [:scheme: https]
-* [HTTP/2] [11] [:authority: aka.doubaocdn.com]
-* [HTTP/2] [11] [:path: /s/F95BMGZkCH]
-* [HTTP/2] [11] [user-agent: curl/8.5.0]
-* [HTTP/2] [11] [accept: */*]
-} [5 bytes data]
-> GET /s/F95BMGZkCH HTTP/2
-> Host: aka.doubaocdn.com
-> User-Agent: curl/8.5.0
-> Accept: */*
-> 
-{ [5 bytes data]
-< HTTP/2 302 
-< server: Tengine
-< content-type: application/json
-< content-length: 2
-< location: https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D
-< date: Fri, 01 Jan 2027 15:30:24 GMT
-< cache-control: public, max-age=604800
-< x-tt-logid: 20270101233024CE73EFB9474013A080FF
-< server-timing: inner; dur=12,tt_agw; dur=6
-< strict-transport-security: max-age=31536000; includeSubDomains
-< x-tt-trace-host: 01a4e7e9145d2815863641957d6cff91a0e90cba658c3bcb57d2388267db09921e6dd4eec09307902564ac4399143c036576b9e705ddd1da75a817345d670ddf5adee3df4be48fa673145cd3f1c9b6b936b076e9787da2d9afcf03ac8cdc493da3ff62d67d87db6c13bd64e358fb8e97e3
-< x-tt-trace-tag: id=03;cdn-cache=miss;type=dyn
-< x-tt-trace-id: 00-270101233024CE73EFB9474013A080FF-6C7AF7817B0A16F8-00
-< x-tt-timestamp: 1798817424.845
-< via: ens-cache23.l2eo166-17[91,0], ens-cache16.us33[289,0]
-< server-timing: cdn-cache;desc=MISS,edge;dur=198,origin;dur=91
-< timing-allow-origin: *
-< eagleid: a3b5f6a417988174246613369e
-< 
-* Ignoring the response-body
-100     2  100     2    0     0      5      0 --:--:-- --:--:-- --:--:--     5
-* Connection #0 to host aka.doubaocdn.com left intact
-* Issue another request to this URL: 'https://p26-flow-sign.byteimg.com/tos-cn-i-ik7evvg4ik/rc/pc/super_tool/8bba7599a19147fb97493db8392c0c72.gz?lk3s=8e244e95&rcl=20270101225247418A48145E94D0AAB59F&rrcfp=cb23d0ed&x-expires=1799421649&x-signature=EhwyCEPow%2Bnp6rMTMFeYTP1FoX4%3D'
-* Hostname p26-flow-sign.byteimg.com was found in DNS cache
-*   Trying 39.137.103.181:443...
-* Connected to p26-flow-sign.byteimg.com (39.137.103.181) port 443
-* ALPN: curl offers h2,http/1.1
-} [5 bytes data]
-* TLSv1.3 (OUT), TLS handshake, Client hello (1):
-} [512 bytes data]
-*  CAfile: /etc/ssl/certs/ca-certificates.crt
-*  CApath: /etc/ssl/certs
-  0     0    0     0    0     0      0      0 --:--:--  0:00:01 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:03 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:04 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:05 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:06 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:07 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:08 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:09 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:10 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:11 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:12 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:13 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:14 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:15 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:16 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:17 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:18 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:19 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:20 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:21 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:22 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:23 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:24 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:25 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:26 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:27 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:28 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:29 --:--:--     0* SSL connection timeout
-  0     0    0     0    0     0      0      0 --:--:--  0:00:30 --:--:--     0
-* Closing connection
-curl: (28) SSL connection timeout
-KIT_CURL_EXIT=28
-ls: cannot access '/tmp/release-kit-v2.tar.gz': No such file or directory
-sha256sum: /tmp/release-kit-v2.tar.gz: No such file or directory
-sha256sum: /tmp/release-kit-v2.tar.gz: No such file or directory
-/tmp/release-kit-v2.tar.gz: FAILED open or read
-sha256sum: WARNING: 1 listed file could not be read
-KIT_SHA_EXIT=1
-tar (child): /tmp/release-kit-v2.tar.gz: Cannot open: No such file or directory
-tar (child): Error is not recoverable: exiting now
-tar: Child returned status 2
-tar: Error is not recoverable: exiting now
-KIT_TAR_EXIT=2
-ls: cannot access '/tmp/release-kit-v2/release-kit/': No such file or directory
-[Errno 2] No such file or directory: '/tmp/release-kit-v2/release-kit/publish_v012.py'KIT_PYCOMPILE_EXIT=1
-cp: cannot stat '/tmp/release-kit-v2/release-kit/RELEASE-NOTES.md': No such file or directory
-GH_VIEW_EXIT=0
-python3: can't open file '/tmp/release-kit-v2/release-kit/publish_v012.py': [Errno 2] No such file or directory
-PUBLISHER_EXIT=2
-done

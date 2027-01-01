@@ -1,0 +1,11 @@
+SUCCESS
+start
+[15:56:40] fetch Cuarzo-0.1.2-native-anim-patch-r8.run from https://aka.doubaocdn.com/s/876nBaqUEM rc=0 sha_ok=True
+[15:56:51] fetch Cuarzo-0.1.2-native-anim-source-r8.tar.gz from https://aka.doubaocdn.com/s/MgK2ZNjwtD rc=28 sha_ok=False
+[15:56:51] fetch Cuarzo-0.1.2-native-anim-source-r8.tar.gz from https://filebin.net/cuarzor8release2027/Cuarzo-0.1.2-native-anim-source-r8.tar.gz rc=0 sha_ok=False
+[15:56:54] fetch Cuarzo-0.1.2-native-anim-source-r8.tar.gz from https://aka.doubaocdn.com/s/MgK2ZNjwtD rc=0 sha_ok=True
+[15:56:54] download result ok1=True ok2=True
+[15:56:57] gh release rc=0 out= err=
+[15:56:58] gh release rc=0 out=https://github.com/zhouzhehong/cuarzo-clean-os/releases/tag/v0.1.2 err=
+[15:56:59] Release verify Cuarzo-0.1.2-native-anim-patch-r8.run: sha_match=True
+[15:56:59] Release verify Cuarzo-0.1.2-native-anim-source-r8.tar.gz: sha_match=True
