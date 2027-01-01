@@ -81,6 +81,11 @@ jobs:
           path: /tmp/cb_kernel_cache
           key: kernel-7.4-cuarzo-v4-autoprio
 
+      - name: Align v0.1.3 source tag with tested main commit
+        if: success() && github.ref == 'refs/heads/main'
+        run: |
+          git push --force origin "${GITHUB_SHA}:refs/tags/v0.1.3"
+
       - name: Publish ISO, screenshots and audit reports to Release
         if: success()
         run: |
