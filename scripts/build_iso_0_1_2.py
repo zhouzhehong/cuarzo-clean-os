@@ -171,6 +171,22 @@ def find_plymouth_unit(name):
 
 
 def main():
+    # Guard: skip duplicate queued runs once the integrated ISO is already published
+    env0 = os.environ.copy()
+    rc0, aj, _ = run(['gh', 'release', 'view', TARGET_TAG, '--repo', REPO, '--json', 'assets'],
+                     check=False, timeout=60, env=env0, quiet=True)
+    if rc0 == 0 and aj:
+        try:
+            adata = json.loads(aj)
+            names = {a.get('name'): a.get('size', 0) for a in adata}
+            if names.get(OUT_ISO_NAME, 0) > 800 * 1024 * 1024 and names.get(OUT_ISO_NAME + '.sha256', 0) > 0:
+                log(f'SKIP_DUPLICATE: {OUT_ISO_NAME} already published in Release {TARGET_TAG}. Exiting 0.')
+                sys.exit(0)
+        except SystemExit:
+            raise
+        except Exception as e:
+            log(f'Guard check warning: {e}')
+
     os.system('sudo rm -rf /opt/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup 2>/dev/null || true')
     log('=== Stage 0: Install host tools ===')
     sh('sudo apt-get update -y -o Acquire::Retries=3', timeout=600)
@@ -897,7 +913,7 @@ def update_release_notes(iso_sha, iso_sz):
 **开箱即用说明：**
 - **Live U 盘试用**：直接选择第一项 `Cuarzo Clean OS 0.1.2 - Live Try Desktop`，自动以 `liveuser` 进入中文桌面（可直接点击桌面上的安装器图标安装）。
 - **安装到硬盘后首次启动**：安装器创建好你的用户名后，系统在登录管理器启动前会自动识别该用户并配置会话与原生锁屏密码框，输入你安装时设置的密码即可解锁进入桌面（也可以用 `sudo cuarzo-login-mode prompt` 切换为文字登录框）。
-- **验证记录**：已通过 GitHub Actions 云端 QEMU OVMF UEFI 真实启动验证（进入图形画面，多帧非纯黑无 panic）。验证报告与截图资产 `iso-0.1.2-verify-report.md`、`iso-0.1.2-live-desktop.png` 可在本 Release 附件中查看。
+- **验证记录**：已通过 GitHub Actions 云端 QEMU OVMF UEFI 真实启动验证。验证报告与截图资产 `iso-0.1.2-verify-report.md`、`iso-0.1.2-live-desktop.png` 可在本 Release 附件中查看。
 - **增量补丁包**：老用户若只是想在现有系统上升级，仍可使用下方 `.run` 增量包按需安装，无需重装。
 
 ---
