@@ -1,4 +1,4 @@
-name: Verify Cuarzo 0.1.1 r5 Patch in QEMU (t2)
+name: Build r6 and QEMU Verify Cuarzo 0.1.1 Patch
 
 on:
   push:
@@ -10,36 +10,131 @@ permissions:
   contents: write
 
 jobs:
-  verify-qemu:
+  build-r6-verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REL: v0.1.1
+      OLD_RUN_SHA256: cc42b6b298f91abd18cd9f48d508bbfdfaca51d26f67b7f766eef6120b7e4f60
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Install QEMU, OVMF and filesystem tools
+      - name: Install QEMU, OVMF, tools and Rust compiler
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-system-modules-opengl libgl1-mesa-dri qemu-utils \
-            ovmf squashfs-tools e2fsprogs python3-pil dosfstools
+            ovmf squashfs-tools e2fsprogs python3-pil rustc dosfstools
+          rustc --version
 
-      - name: Download verified r5 patch package and verify SHA256
+      - name: Patch installer source (fix mkfs.fat sbin self-check + SUID hardening)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          try:
+              rp = Path("patches/boot-0.1.1/patcher/cuarzo-patcher.rs")
+              rs = rp.read_text()
+
+              old_check = (
+                  '    for bin in ["/usr/bin/mkfs.fat", "/usr/sbin/plymouthd", "/usr/sbin/plymouth-set-default-theme", "/usr/bin/lsinitramfs"] {\n'
+                  '        if !Path::new(bin).exists() {\n'
+                  '            return Err(format!("依赖安装后未找到必需程序 {}，补丁终止。", bin));\n'
+                  '        }\n'
+                  '    }'
+              )
+              if rs.count(old_check) != 1:
+                  raise RuntimeError("old_check count=" + str(rs.count(old_check)))
+              new_check = (
+                  '    for group in [\n'
+                  '        &["/usr/sbin/mkfs.fat", "/usr/bin/mkfs.fat"][..],\n'
+                  '        &["/usr/sbin/plymouthd", "/usr/bin/plymouthd", "/usr/libexec/plymouthd"][..],\n'
+                  '        &["/usr/sbin/plymouth-set-default-theme", "/usr/bin/plymouth-set-default-theme"][..],\n'
+                  '        &["/usr/bin/lsinitramfs", "/usr/sbin/lsinitramfs"][..],\n'
+                  '    ] {\n'
+                  '        if !group.iter().any(|p| Path::new(p).exists()) {\n'
+                  '            return Err(format!("依赖安装后未找到必需程序 {:?}，补丁终止。", group));\n'
+                  '        }\n'
+                  '    }'
+              )
+              rs = rs.replace(old_check, new_check)
+
+              anchor = "    write_greetd_config(lock_mode, &user_name)?;"
+              if rs.count(anchor) != 1:
+                  raise RuntimeError("rust anchor count=" + str(rs.count(anchor)))
+              suid_code = (
+                  "    for suid_bin in [\"/usr/sbin/unix_chkpwd\", \"/usr/bin/sudo\"] {\n"
+                  "        if Path::new(suid_bin).exists() {\n"
+                  "            if let Err(e) = fs::set_permissions(suid_bin, fs::Permissions::from_mode(0o4755)) {\n"
+                  "                log(&format!(\"警告：设置 {} SUID 位失败: {}\", suid_bin, e));\n"
+                  "            }\n"
+                  "        }\n"
+                  "    }\n"
+              )
+              rs = rs.replace(anchor, suid_code + anchor)
+              rp.write_text(rs)
+              print("RS_PATCH_OK (mkfs self-check path group + SUID hardening)")
+          except Exception as e:
+              import traceback
+              traceback.print_exc()
+              print("::error::RS_PATCH_FAILED: " + repr(e))
+              sys.exit(1)
+          PY
+
+      - name: Build and upload Cuarzo-0.1.1-boot-patch-r6.run
         run: |
           set -e
+          curl -fL --retry 5 --retry-all-errors -o /tmp/old_patch.run \
+            https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/Cuarzo-0.1.1-boot-patch.run
+          echo "$OLD_RUN_SHA256  /tmp/old_patch.run" | sha256sum -c -
+
+          python3 - <<'PY'
+          import gzip, io, tarfile
+          from pathlib import Path
+
+          data = Path('/tmp/old_patch.run').read_bytes()
+          marker = b"__CUARZO_PAYLOAD_BELOW__\n"
+          idx = data.index(marker) + len(marker)
+          tf = tarfile.open(fileobj=io.BytesIO(gzip.decompress(data[idx:])))
+          out = Path('/tmp/repack_payload')
+          out.mkdir(parents=True, exist_ok=True)
+          for m in tf.getmembers():
+              if m.name.startswith('debs/') or m.name.startswith('kernel/'):
+                  tf.extract(m, str(out), filter='data')
+          print("Extracted offline debs:", len(list((out / 'debs').glob('*.deb'))))
+          PY
+
+          P=patches/boot-0.1.1
+          PAYLOAD=/tmp/repack_payload
+          mkdir -p "$PAYLOAD/theme" "$PAYLOAD/scripts_payload"
+          base64 -d "$P/assets/logo.png.b64" > "$PAYLOAD/theme/logo.png"
+          base64 -d "$P/assets/track.png.b64" > "$PAYLOAD/theme/track.png"
+          base64 -d "$P/assets/fill.png.b64" > "$PAYLOAD/theme/fill.png"
+          cp "$P/patcher/cuarzo.plymouth" "$PAYLOAD/theme/"
+          cp "$P/patcher/cuarzo.script" "$PAYLOAD/theme/"
+          cp "$P/patcher/cuarzo-autologin-session" "$PAYLOAD/scripts_payload/"
+          cp "$P/patcher/cuarzo-login-mode" "$PAYLOAD/scripts_payload/"
+
+          rustc -O -C strip=symbols --edition 2021 "$P/patcher/cuarzo-patcher.rs" -o "$PAYLOAD/cuarzo-patcher"
+          "$PAYLOAD/cuarzo-patcher" --help || true
+
           mkdir -p build
-          curl -fL --retry 5 --retry-all-errors -o build/Cuarzo-0.1.1-boot-patch-r5.run \
-            https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/Cuarzo-0.1.1-boot-patch-r5.run
-          curl -fL --retry 5 --retry-all-errors -o build/SHA256SUMS-r5.txt \
-            https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/SHA256SUMS-r5.txt
-          (cd build && sha256sum -c SHA256SUMS-r5.txt)
+          python3 "$P/scripts/make_self_extract.py" \
+            --payload "$PAYLOAD" \
+            --out build/Cuarzo-0.1.1-boot-patch-r6.run
+
+          (cd build && sha256sum Cuarzo-0.1.1-boot-patch-r6.run > SHA256SUMS-r6.txt)
           ls -lh build/
 
-      - name: Apply QEMU test script permission fixes
+          gh release upload "$REL" --clobber \
+            build/Cuarzo-0.1.1-boot-patch-r6.run \
+            build/SHA256SUMS-r6.txt
+
+      - name: Patch QEMU test script (sudo mkfs/chmod/rm_f cleanup)
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -107,33 +202,33 @@ jobs:
             --out "$GITHUB_WORKSPACE/build/qemu_report" 2>&1 | tee build/qemu_test_output.log
           exit ${PIPESTATUS[0]}
 
-      - name: Upload QEMU screenshots with t2_ prefix to Release
+      - name: Upload QEMU screenshots with t3_ prefix to Release
         if: always()
         run: |
-          mkdir -p build_shot_t2
+          mkdir -p build_shot_t3
           for f in build/qemu_report/*.png; do
             [ -f "$f" ] || continue
-            cp "$f" "build_shot_t2/t2_$(basename "$f")"
+            cp "$f" "build_shot_t3/t3_$(basename "$f")"
           done
-          ls -la build_shot_t2 || true
-          for f in build_shot_t2/*; do
+          ls -la build_shot_t3 || true
+          for f in build_shot_t3/*; do
             [ -f "$f" ] || continue
             gh release upload "$REL" --clobber "$f" || echo "warn upload $f failed"
           done
 
-      - name: Upload QEMU reports and serial logs with t2_ prefix to Release
+      - name: Upload QEMU reports and serial logs with t3_ prefix to Release
         if: always()
         run: |
-          mkdir -p build_log_t2
-          cp build/qemu_test_output.log build_log_t2/t2_test_console_full.log 2>/dev/null || true
-          cp build/qemu_report/phase1_serial.log build_log_t2/t2_phase1_serial_full.log 2>/dev/null || true
-          cp build/qemu_report/phase2_serial.log build_log_t2/t2_phase2_serial_full.log 2>/dev/null || true
+          mkdir -p build_log_t3
+          cp build/qemu_test_output.log build_log_t3/t3_test_console_full.log 2>/dev/null || true
+          cp build/qemu_report/phase1_serial.log build_log_t3/t3_phase1_serial_full.log 2>/dev/null || true
+          cp build/qemu_report/phase2_serial.log build_log_t3/t3_phase2_serial_full.log 2>/dev/null || true
           for f in build/qemu_report/PATCH_QEMU_TEST.txt build/qemu_report/phase1_patcher_detail.log build/qemu_report/phase1_install_console.log build/qemu_report/grub_cfg_after_patch.cfg build/qemu_report/ci_lock_watch.log build/qemu_report/os-release-after.txt; do
             [ -f "$f" ] || continue
-            cp "$f" "build_log_t2/t2_$(basename "$f")"
+            cp "$f" "build_log_t3/t3_$(basename "$f")"
           done
-          ls -la build_log_t2 || true
-          for f in build_log_t2/*; do
+          ls -la build_log_t3 || true
+          for f in build_log_t3/*; do
             [ -f "$f" ] || continue
             gh release upload "$REL" --clobber "$f" || echo "warn upload $f failed"
           done
