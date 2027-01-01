@@ -152,7 +152,7 @@ def mount_virtual_fs(rootfs):
 def umount_virtual_fs(rootfs):
     for sub in ["sys", "proc", "dev"]:
         dst = Path(rootfs) / sub
-        subprocess.run(["sudo", "umount", str(dst)], check=False)
+        subprocess.run(["sudo", "umount", "-l", str(dst)], check=False)
 
 
 def chroot_cmd(rootfs, cmd_str):
@@ -186,7 +186,19 @@ def prepare_disk_rootfs(iso_path, rootfs, bzimage, payload_dir):
         chroot_cmd(rootfs, "if id liveuser >/dev/null 2>&1; then userdel -r liveuser || true; fi")
         chroot_cmd(rootfs, f"userdel -r {TEST_USER} 2>/dev/null || true")
         chroot_cmd(rootfs, f"useradd -m -u 1000 -s /bin/bash {TEST_USER}")
-        chroot_cmd(rootfs, f"echo '{TEST_USER}:{TEST_PASS}' | chpasswd")
+        # 直接用 openssl 生成 SHA512 密码哈希写入 /etc/shadow，完全绕过 PAM 字典检查，保证稳定设置
+        hp = run(["openssl", "passwd", "-6", "-stdin"], input=TEST_PASS + "\n")
+        pw_hash = hp.stdout.strip()
+        sh_path = Path(rootfs) / "etc" / "shadow"
+        sh_lines = sh_path.read_text().splitlines()
+        new_sh = []
+        for ln in sh_lines:
+            parts = ln.split(":")
+            if parts[0] == TEST_USER:
+                parts[1] = pw_hash
+                ln = ":".join(parts)
+            new_sh.append(ln)
+        sudo(["tee", str(sh_path)], input="\n".join(new_sh) + "\n", text=True)
 
         # 2. 模拟硬盘 fstab
         sudo(["tee", f"{rootfs}/etc/fstab"], input="LABEL=cuarzo_root / ext4 defaults 0 1\n", text=True)
@@ -297,6 +309,11 @@ def prepare_phase1_modules(rootfs, ksrc):
 
 
 def make_ext4_image(disk_img, rootfs, size_gb=6):
+    # 打包前确认没有任何虚拟文件系统还挂在 rootfs 下
+    out_m = subprocess.run(["mount"], capture_output=True, text=True).stdout
+    for line in out_m.splitlines():
+        if str(Path(rootfs).resolve()) in line:
+            raise RuntimeError(f"制作镜像前发现 rootfs 内仍有挂载点未卸载: {line}")
     if Path(disk_img).exists():
         os.remove(disk_img)
     run(["truncate", "-s", f"{size_gb}G", disk_img])
