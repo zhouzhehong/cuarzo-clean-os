@@ -102,15 +102,15 @@ jobs:
           echo "$RC" > build/qemu_exit_code.txt
           exit 0
 
-      - name: Pack and upload t7 test artifacts bundle to Release
+      - name: Pack and upload t8 test artifacts bundle to Release
         if: always()
         run: |
           cp build/qemu_test_output.log build/qemu_report/ 2>/dev/null || true
           cp build/qemu_exit_code.txt build/qemu_report/ 2>/dev/null || true
-          tar -czf /tmp/t7_qemu_artifacts.tar.gz -C build/qemu_report . || true
-          ls -lh /tmp/t7_qemu_artifacts.tar.gz
-          gh release upload "$REL" --clobber /tmp/t7_qemu_artifacts.tar.gz || echo "warn upload tar failed"
+          tar -czf /tmp/t8_qemu_artifacts.tar.gz -C build/qemu_report . || true
+          ls -lh /tmp/t8_qemu_artifacts.tar.gz
+          gh release upload "$REL" --clobber /tmp/t8_qemu_artifacts.tar.gz || echo "warn upload tar failed"
           if [ -f build/qemu_report/PATCH_QEMU_TEST.txt ]; then
-            cp build/qemu_report/PATCH_QEMU_TEST.txt /tmp/t7_PATCH_QEMU_TEST.txt
-            gh release upload "$REL" --clobber /tmp/t7_PATCH_QEMU_TEST.txt || echo "warn upload report failed"
+            cp build/qemu_report/PATCH_QEMU_TEST.txt /tmp/t8_PATCH_QEMU_TEST.txt
+            gh release upload "$REL" --clobber /tmp/t8_PATCH_QEMU_TEST.txt || echo "warn upload report failed"
           fi

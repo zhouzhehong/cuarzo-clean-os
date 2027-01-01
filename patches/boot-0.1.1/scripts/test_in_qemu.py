@@ -353,10 +353,24 @@ WantedBy=multi-user.target
         sudo(["ln", "-sf", "/etc/systemd/system/cuarzo-ci-watch.service",
               f"{rootfs}/etc/systemd/system/multi-user.target.wants/cuarzo-ci-watch.service"])
 
-        # 测试专用：给 plymouth-start 加 --verbose 输出渲染器与主题诊断日志（不改用户补丁包）
+        # 测试专用：先退出 initramfs 带过来的极简实例，再以完整图形模式启动带 debug 的 plymouthd
         sudo(["mkdir", "-p", f"{rootfs}/etc/systemd/system/plymouth-start.service.d"])
-        sudo(["tee", f"{rootfs}/etc/systemd/system/plymouth-start.service.d/90-ci-verbose.conf"],
-             input="[Service]\nType=simple\nExecStart=\nExecStart=/usr/sbin/plymouthd --mode=boot --pid-file=/run/plymouth/pid --attach-to-session --debug --verbose\n")
+        ply_dropin = (
+            "[Service]\n"
+            "Type=simple\n"
+            "TimeoutSec=60\n"
+            "ExecStartPre=-/usr/bin/plymouth quit\n"
+            "ExecStartPre=-/bin/sleep 2\n"
+            "ExecStartPre=-/bin/sh -c 'if [ -f /run/plymouth/pid ]; then kill $(cat /run/plymouth/pid) 2>/dev/null || true; fi'\n"
+            "ExecStart=\n"
+            "ExecStart=/usr/sbin/plymouthd --mode=boot --pid-file=/run/plymouth/pid --debug --verbose\n"
+            "ExecStartPost=-/usr/bin/plymouth show-splash\n"
+        )
+        sudo(["tee", f"{rootfs}/etc/systemd/system/plymouth-start.service.d/90-ci-verbose.conf"], input=ply_dropin)
+
+        sudo(["mkdir", "-p", f"{rootfs}/etc/systemd/system/plymouth-quit.service.d"])
+        sudo(["tee", f"{rootfs}/etc/systemd/system/plymouth-quit.service.d/90-ci-hold.conf"],
+             input="[Service]\nTimeoutSec=60\nExecStartPre=/bin/sleep 8\n")
 
         sudo(["ln", "-sf", "/usr/lib/systemd/system/graphical.target", f"{rootfs}/etc/systemd/system/default.target"])
         if not (Path(rootfs) / "etc/systemd/system/graphical.target.wants/greetd.service").exists():
@@ -416,9 +430,9 @@ def start_qemu(disk_img, kernel, initrd, append, serial_log, mon_sock, prefer_gl
         "-no-reboot",
     ]
     disp_sets = [
-        ["-vga", "std", "-display", "none"],
-        ["-vga", "virtio", "-display", "none"],
-    ] if prefer_gl else [["-vga", "virtio", "-display", "none"], ["-vga", "std", "-display", "none"]]
+        ["-vga", "none", "-device", "virtio-vga", "-display", "none"],
+        ["-vga", "none", "-device", "virtio-vga-gl", "-display", "egl-headless"],
+    ] if prefer_gl else [["-vga", "virtio", "-display", "none"]]
 
     for disp in disp_sets:
         Path(serial_log).write_text("")
@@ -579,17 +593,30 @@ def main():
         elif last_frame_path.exists():
             shutil.copy2(last_frame_path, candidate_ply)
 
-        # 2. 等锁屏进程出现（最多 90s），截图 5s / 15s
+        # 2. 等锁屏进程稳定运行（连续 >=6 次 present 且非崩溃重启，最多 120s）
         start_lock = time.time()
         t_first_present = None
-        while time.time() - start_lock < 90:
+        while time.time() - start_lock < 120:
             watch_log = read_text_from_disk(disk_img, "/var/log/ci_lock_watch.log")
-            if "LOCK_PROCESS=present" in watch_log:
+            lines_w = [l for l in watch_log.splitlines() if "LOCK_PROCESS=" in l]
+            stable = 0
+            last_pids = None
+            for l in reversed(lines_w[-12:]):
+                if "LOCK_PROCESS=present" not in l:
+                    break
+                pid_part = l.split("PIDS=")[-1].strip() if "PIDS=" in l else ""
+                if last_pids is None:
+                    last_pids = pid_part
+                if pid_part == last_pids:
+                    stable += 1
+                else:
+                    break
+            if stable >= 6:
                 lock_seen_by_watcher = True
                 t_first_present = time.time()
-                print(f"确认 cz-doorman-lock 正在运行！t={int(time.time()-start_lock)}s", flush=True)
+                print(f"确认 cz-doorman-lock 已稳定运行（连续 {stable} 次 present）！t={int(time.time()-start_lock)}s", flush=True)
                 break
-            time.sleep(2)
+            time.sleep(3)
 
         lock_paths = []
         if t_first_present is not None:
@@ -694,7 +721,7 @@ def main():
     watch_log = (out / "ci_lock_watch.log").read_text(errors="replace")
     guest_lock_log = (out / "ci_guest_lock.log").read_text(errors="replace")
     report = [
-        "Cuarzo Clean OS 0.1.1 (r8 / t7) Patch - QEMU UEFI Disk Boot End-to-End Test Report",
+        "Cuarzo Clean OS 0.1.1 (r8 / t8) Patch - QEMU UEFI Disk Boot End-to-End Test Report",
         "=" * 64,
         f"Results: {results}",
         "",
