@@ -52,19 +52,24 @@ def bash(cmd):
     r = subprocess.run(["bash", "-lc", f"source $HOME/.cargo/env 2>/dev/null || true; export PATH=$HOME/.cargo/bin:$PATH; cd {src_build} && {cmd}"], capture_output=True, text=True)
     print(r.stdout[-3000:], flush=True)
     if r.stderr:
-        print(r.stderr[-3000:], flush=True)
+        print(r.stderr[:8000], flush=True)
     if r.returncode != 0:
         raise RuntimeError(f"build step failed: {cmd}")
     return r
 
 bash("gcc -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -c shim.c -o shim.o")
 bash("ar rcs libcuarzo_shim.a shim.o")
-bash("rustc --edition 2021 -O main.rs -o cuarzo-plymouthd -L native=. -l static=cuarzo_shim")
+tr = subprocess.run(["bash", "-lc", "export PATH=$HOME/.cargo/bin:$PATH; rustup toolchain install 1.101.0 --profile minimal"], capture_output=True, text=True)
+print("toolchain install rc:", tr.returncode, tr.stdout[-600:], tr.stderr[-600:], flush=True)
+if tr.returncode == 0:
+    bash("rustc +1.101.0 -Awarnings --edition 2021 -O main.rs -o cuarzo-plymouthd -L native=. -l static=cuarzo_shim")
+else:
+    bash("rustc -Awarnings --edition 2021 -O main.rs -o cuarzo-plymouthd -L native=. -l static=cuarzo_shim")
 shutil.copy(repo_root / ".github/splash-mini/ply_client.c", src_build / "ply_client.c")
 bash("gcc -O2 ply_client.c -o ply_client")
 print("built daemon size:", (src_build / "cuarzo-plymouthd").stat().st_size)
 
-# 2. kernel + modules from Release r8.run (same-host GitHub download)
+# 2. kernel + modules from Release r8.run
 run(["curl", "-fL", "--retry", "3", "-o", "r8.run",
      "https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.1/Cuarzo-0.1.1-boot-patch-r8.run"])
 data = Path("r8.run").read_bytes()
@@ -135,7 +140,7 @@ mkdir -p /run/plymouth
 exec >/dev/console 2>&1
 echo "=== MINI QEMU SPLASH TEST BOOT ==="
 uname -a
-for name in virtio_dma_buf.ko virtio-gpu.ko; do
+for name in virtio_dma_buf.ko drm_display_helper.ko ttm.ko drm_buddy.ko virtio-gpu.ko; do
     f=$(find /lib/modules -name "$name" | head -n 1)
     echo "found $name -> $f"
     if [ -n "$f" ]; then
