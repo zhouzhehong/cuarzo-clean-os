@@ -1,0 +1,12 @@
+ok1/ok2 failed, success=False
+start
+[15:54:48] fetch Cuarzo-0.1.2-native-anim-patch-r8.run from https://filebin.net/cuarzor8release2027/Cuarzo-0.1.2-native-anim-patch-r8.run rc=0 sha_ok=False err=
+[15:54:55] fetch Cuarzo-0.1.2-native-anim-patch-r8.run from https://aka.doubaocdn.com/s/876nBaqUEM rc=0 sha_ok=True err=
+[15:54:56] fetch Cuarzo-0.1.2-native-anim-source-r8.tar.gz from https://filebin.net/cuarzor8release2027/Cuarzo-0.1.2-native-anim-source-r8.tar.gz rc=0 sha_ok=False err=
+[15:55:06] fetch Cuarzo-0.1.2-native-anim-source-r8.tar.gz from https://aka.doubaocdn.com/s/MgK2ZNjwtD rc=28 sha_ok=False err=curl: (28) SSL connection timeout
+[15:55:07] fetch Cuarzo-0.1.2-native-anim-source-r8.tar.gz from https://filebin.net/cuarzor8release2027/Cuarzo-0.1.2-native-anim-source-r8.tar.gz rc=0 sha_ok=False err=
+[15:55:10] fetch Cuarzo-0.1.2-native-anim-source-r8.tar.gz from https://aka.doubaocdn.com/s/MgK2ZNjwtD rc=0 sha_ok=True err=
+[15:55:10] download result ok1=True ok2=True
+[15:55:10] gh release upload rc=1 out= err=failed to run git: fatal: not a git repository (or any of the parent directories): .git
+
+
