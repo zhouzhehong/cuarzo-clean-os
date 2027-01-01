@@ -22,8 +22,8 @@ jobs:
           ref: release/v0.1.2
       - name: Prepare publisher kit
         run: |
-          curl -fL --retry 5 --retry-all-errors --connect-timeout 15 -o /tmp/release-kit-v2.tar.gz "https://aka.doubaocdn.com/s/hxm3YFC8hk"
-          echo "74c0f36e00bc0462625bea3a8a3d6a20f0cf7ccc43430c8e74ec8ce115925237  /tmp/release-kit-v2.tar.gz" | sha256sum -c -
+          curl -fL --retry 5 --retry-all-errors --connect-timeout 15 -o /tmp/release-kit-v2.tar.gz "https://aka.doubaocdn.com/s/76OWqcVjV3"
+          echo "0801e065e999c2094cd525c6dea07ddc6c3b1bd1a7a8d750a2b3e96235c236e7  /tmp/release-kit-v2.tar.gz" | sha256sum -c -
           mkdir -p /tmp/release-kit-v2
           tar -xzf /tmp/release-kit-v2.tar.gz -C /tmp/release-kit-v2
       - name: Ensure release v0.1.2 exists
