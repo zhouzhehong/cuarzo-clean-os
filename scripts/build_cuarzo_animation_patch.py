@@ -312,8 +312,8 @@ def patch_crystals(crystals: Path) -> None:
     )
     s = replace_once(
         s,
-        "    const Int32 scale { std::max(1, Int32(std::ceil(output.scale()))) };\\n    Snapshot::Blur backdrop;\\n",
-        "    const Int32 scale { std::max(1, Int32(std::ceil(output.scale()))) };\\n    m_imageScale = scale; // Snapshot pixels are output-scale pixels; animation geometry is logical.\\n    Snapshot::Blur backdrop;\\n",
+        "    const Int32 scale { std::max(1, Int32(std::ceil(output.scale()))) };\n    Snapshot::Blur backdrop;\n",
+        "    const Int32 scale { std::max(1, Int32(std::ceil(output.scale()))) };\n    m_imageScale = scale; // Snapshot pixels are output-scale pixels; animation geometry is logical.\n    Snapshot::Blur backdrop;\n",
         "Genie snapshot pixel scale",
     )
 
