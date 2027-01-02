@@ -16,6 +16,7 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REL: v0.1.17-anim-patch
+      REPO: zhouzhehong/cuarzo-clean-os
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -33,35 +34,27 @@ jobs:
           cp cuarzo-animation-patch-0.1.17/patches/desk-0.1.17.patch .
       - name: Create or update GitHub Release and upload assets
         run: |
+          set -euo pipefail
           cd /tmp/pkg0117
           NOTES="$GITHUB_WORKSPACE/RELEASE-NOTES-0.1.17.md"
-          {
-            echo "=== gh version ==="
-            gh --version
-            echo "=== gh release view before ==="
-            gh release view "$REL"
-            echo "view rc=$?"
-            echo "=== gh release create ==="
-            gh release create "$REL" --target "release/anim-patch-0.1.17" --title "Cuarzo 动画与桌面补丁 0.1.17" --notes-file "$NOTES"
-            echo "create rc=$?"
-            echo "=== gh release upload ==="
-            gh release upload "$REL" --clobber \
-              cuarzo-animation-patch_0.1.17_amd64.run \
-              cuarzo-animation-patch-0.1.17-source.tar.gz \
-              crystals-0.1.17.patch \
-              desk-0.1.17.patch \
-              SHA256SUMS.txt
-            echo "upload rc=$?"
-            echo "=== gh release edit ==="
-            gh release edit "$REL" --notes-file "$NOTES"
-            echo "edit rc=$?"
-          } > /tmp/publish.log 2>&1
-      - name: Save and commit publish log for inspection
+          if gh release view "$REL" --repo "$REPO" >/dev/null 2>&1; then
+            gh release edit "$REL" --repo "$REPO" --notes-file "$NOTES"
+          else
+            gh release create "$REL" --repo "$REPO" --target "release/anim-patch-0.1.17" --title "Cuarzo 动画与桌面补丁 0.1.17（原生图标闪光与桌面稳定修复）" --notes-file "$NOTES"
+          fi
+          gh release upload "$REL" --repo "$REPO" --clobber \
+            cuarzo-animation-patch_0.1.17_amd64.run \
+            cuarzo-animation-patch-0.1.17-source.tar.gz \
+            crystals-0.1.17.patch \
+            desk-0.1.17.patch \
+            SHA256SUMS.txt
+          echo "RELEASE_PUBLISHED_OK $REL" > /tmp/publish.log
+      - name: Commit publish status log
         if: always()
         run: |
           cd "$GITHUB_WORKSPACE"
-          cp /tmp/publish.log PUBLISH-LOG-0.1.17.txt 2>/dev/null || cp /tmp/pkg0117/SHA256SUMS.txt PUBLISH-LOG-0.1.17.txt 2>/dev/null || echo "no log" > PUBLISH-LOG-0.1.17.txt
+          cp /tmp/publish.log PUBLISH-LOG-0.1.17.txt 2>/dev/null || true
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add PUBLISH-LOG-0.1.17.txt
-          (git commit -m "chore: record 0.1.17 publish log [skip ci]" && git push) || true
+          (git commit -m "chore: update 0.1.17 publish status [skip ci]" && git push) || true
