@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feat/cuarzo-genie-wave
+      - fix/runtime-abi-gate
   workflow_dispatch:
 
 concurrency:
@@ -16,7 +17,7 @@ permissions:
 
 jobs:
   build-patch:
-    if: github.ref == 'refs/heads/feat/cuarzo-genie-wave'
+    if: github.ref == 'refs/heads/fix/runtime-abi-gate'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -76,9 +77,11 @@ jobs:
           sudo python3 scripts/build_cuarzo_animation_patch.py \
             --chroot /tmp/cuarzo-patch-root --out "$GITHUB_WORKSPACE/out"
           ls -lh out/
-          test -s out/cuarzo-animation-patch_0.1.3_amd64.run
-          test -s out/cuarzo-animation-patch_0.1.3_amd64.run.sha256
-          test -x out/cuarzo-animation-patch_0.1.3_amd64.run
+          test -s out/cuarzo-animation-patch_0.1.4_amd64.run
+          test -s out/cuarzo-animation-patch_0.1.4_amd64.run.sha256
+          test -x out/cuarzo-animation-patch_0.1.4_amd64.run
+          test -s out/abi/cz-crystals
+          test -s out/abi/cz-shelf
 
       - name: Keep review candidate (do not publish before Doubao ABI review)
         uses: actions/upload-artifact@v4
