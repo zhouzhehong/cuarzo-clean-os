@@ -1,0 +1,52 @@
+name: Publish verified cuarzo-animation-patch 0.1.5
+
+on:
+  push:
+    branches:
+      - fix/abi-safe-patch-0.1.5
+
+permissions:
+  contents: write
+
+jobs:
+  publish-verified-run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+
+      - name: Download and verify pre-tested 0.1.5 packages (SHA-256 strict check)
+        run: |
+          mkdir -p dist
+          curl -fL "https://aka.doubaocdn.com/s/MLbyMmxiUv" -o dist/cuarzo-animation-patch_0.1.5_amd64.run
+          curl -fL "https://aka.doubaocdn.com/s/wjeYjFekm3" -o dist/cuarzo-animation-patch-0.1.5-source.tar.gz
+          echo "3b02360cf4062fd8e01442737a0b188a7ccdeff018ff09f07432dfe4393afffe  dist/cuarzo-animation-patch_0.1.5_amd64.run" | sha256sum -c -
+          echo "6f68c4fef6c3fe464fd147a0ab4e31410f06f91cedb400b53bcf865adcf9c7b1  dist/cuarzo-animation-patch-0.1.5-source.tar.gz" | sha256sum -c -
+          chmod 0755 dist/cuarzo-animation-patch_0.1.5_amd64.run
+          cp patch-0.1.5/cuarzo-animation-0.1.5.patch dist/
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Create GitHub Release v0.1.5 with verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          if gh release view v0.1.5 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload v0.1.5 --repo "$GITHUB_REPOSITORY" --clobber \
+              cuarzo-animation-patch_0.1.5_amd64.run \
+              cuarzo-animation-patch-0.1.5-source.tar.gz \
+              cuarzo-animation-0.1.5.patch \
+              SHA256SUMS.txt
+            gh release edit v0.1.5 --repo "$GITHUB_REPOSITORY" --notes-file "../patch-0.1.5/RELEASE_NOTES.md"
+          else
+            gh release create v0.1.5 \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Cuarzo Clean OS 0.1.5 — Genie + Dock Wave (ABI 防黑屏修复版)" \
+              --notes-file "../patch-0.1.5/RELEASE_NOTES.md" \
+              cuarzo-animation-patch_0.1.5_amd64.run \
+              cuarzo-animation-patch-0.1.5-source.tar.gz \
+              cuarzo-animation-0.1.5.patch \
+              SHA256SUMS.txt
+          fi
