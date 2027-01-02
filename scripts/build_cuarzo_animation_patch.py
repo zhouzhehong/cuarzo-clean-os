@@ -12,11 +12,11 @@ from pathlib import Path
 
 SHELF_SHA = "6b19324109a903814b3ea68212cba8882f21b2b7"
 CRYSTALS_SHA = "9e1b37959689f2d14102bb45ea931f033eb1d92a"
-PATCH_VERSION = "0.1.3-1"
+PATCH_VERSION = "0.1.4-1"
 PATCH_DEB = f"cuarzo-animation-patch_{PATCH_VERSION}_amd64.deb"
-PATCH_RUN = "cuarzo-animation-patch_0.1.3_amd64.run"
+PATCH_RUN = "cuarzo-animation-patch_0.1.4_amd64.run"
 REPO = "zhouzhehong/cuarzo-clean-os"
-RELEASE_TAG = "v0.1.3"
+RELEASE_TAG = "v0.1.4"
 
 
 def run(args: list[str], *, cwd: Path | None = None) -> str:
@@ -533,8 +533,7 @@ def build_patch(chroot_root: Path, output: Path) -> Path:
         "libfreetype-dev zlib1g-dev libpng-dev libwebp-dev libjpeg-dev libepoxy-dev spirv-tools "
         "libexpat1-dev libpipewire-0.3-dev "
         "libcz-core-dev libcz-skia-dev libcz-ream-dev libcz-kay-dev libcz-marco-dev "
-        "libcz-xdgkit-dev libcz-asset-broker-dev libcz-louvre-dev libcz-settings-dev "
-        "libcz-heaven-dev libcz-yoga-dev"
+        "libcz-asset-broker-dev libcz-louvre-dev libcz-heaven-dev libcz-yoga-dev"
     )
     chroot(chroot_root, f"DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends {build_deps}")
 
@@ -555,6 +554,12 @@ def build_patch(chroot_root: Path, output: Path) -> Path:
         built = chroot_root / "opt/cuarzo-animation-patch" / component / "build" / binary
         run(["sudo", "cp", str(built), str(bindir / binary)])
         run(["sudo", "chmod", "0755", str(bindir / binary)])
+
+    # Keep the exact payload binaries for an independent ABI gate before Release upload.
+    abi_dir = output / "abi"
+    abi_dir.mkdir(parents=True, exist_ok=True)
+    for binary in ("cz-crystals", "cz-shelf"):
+        shutil.copy2(bindir / binary, abi_dir / binary)
 
     debian = pkgroot / "DEBIAN"
     debian.mkdir()
@@ -628,8 +633,8 @@ if ! dpkg -s cuarzo-desktop >/dev/null 2>&1; then
   echo "此补丁仅适用于已安装 Cuarzo Clean OS（cuarzo-desktop）的系统。" >&2
   exit 12
 fi
-if [[ "$#" -gt 1 || ( "$#" -eq 1 && "$1" != "--no-reboot" ) ]]; then
-  echo "用法：sudo ./cuarzo-animation-patch_0.1.3_amd64.run [--no-reboot]" >&2
+if [[ "$#" -ne 0 ]]; then
+  echo "用法：sudo ./cuarzo-animation-patch_0.1.4_amd64.run" >&2
   exit 13
 fi
 
@@ -640,17 +645,37 @@ tail -n +"$PAYLOAD_LINE" "$SELF" | tar -xz -C "$TMP"
   cd "$TMP"
   sha256sum -c "$ASSET.sha256"
 )
+# Check both replacements against the libraries on THIS machine before dpkg-divert
+# can replace either desktop executable. A failed check leaves the session untouched.
+if ! command -v ldd >/dev/null 2>&1; then
+  echo "缺少 ldd，无法安全检查系统 ABI；已中止安装，未替换桌面程序。" >&2
+  exit 14
+fi
+for binary in cz-crystals cz-shelf; do
+  if ! ldd -r "$TMP/usr/lib/cuarzo-animation-patch/$binary" >"$TMP/$binary.ldd" 2>&1; then
+    cat "$TMP/$binary.ldd" >&2
+    echo "$binary 动态链接检查失败；已中止安装，未替换桌面程序。" >&2
+    exit 15
+  fi
+  BAD="$(grep -E 'not found|undefined symbol:' "$TMP/$binary.ldd" | grep -v 'undefined symbol: __gmon_start__' || true)"
+  if [[ -n "$BAD" ]]; then
+    printf '%s\\n' "$BAD" >&2
+    echo "$binary 存在缺失库或未解析符号；已中止安装，未替换桌面程序。" >&2
+    exit 16
+  fi
+done
+
+# Refuse the two known-incompatible newer libraries even if they happen to exist locally.
+if grep -E 'libcz-settings\\.so|libcz-xdgkit\\.so' "$TMP/cz-crystals.ldd" >/dev/null; then
+  echo "cz-crystals 引入了不兼容的 libcz-settings/libcz-xdgkit；已中止安装。" >&2
+  exit 17
+fi
+
 dpkg -i "$TMP/$ASSET"
 dpkg -s cuarzo-animation-patch >/dev/null
 sync
 
-if [[ "$#" -eq 1 && "$1" == "--no-reboot" ]]; then
-  echo "Genie + Dock Wave 补丁已安装（测试模式未重启）。"
-  exit 0
-fi
-
-echo "Genie + Dock Wave 补丁安装成功，正在重启。"
-systemctl reboot
+echo "Genie + Dock Wave 补丁安装成功。请手动注销当前桌面会话或重启系统后生效。"
 # Never let the shell interpret the appended binary archive as commands.
 exit 0
 
@@ -681,13 +706,13 @@ __CUARZO_PAYLOAD_BELOW__
 
 
     chroot(chroot_root, "rm -rf /opt/cuarzo-animation-patch")
-    chroot(chroot_root, "DEBIAN_FRONTEND=noninteractive apt-get purge -y build-essential meson ninja-build pkgconf git libwayland-dev wayland-protocols libinput-dev libsystemd-dev libboost-dev libboost-container-dev libegl-dev libgl-dev libgles-dev libgbm-dev libdrm-dev libvulkan-dev libseat-dev libudev-dev libxkbcommon-dev libxcursor-dev libdisplay-info-dev libharfbuzz-dev libicu-dev libfontconfig-dev libfreetype-dev zlib1g-dev libpng-dev libwebp-dev libjpeg-dev libepoxy-dev spirv-tools libexpat1-dev libpipewire-0.3-dev libcz-core-dev libcz-skia-dev libcz-ream-dev libcz-kay-dev libcz-marco-dev libcz-xdgkit-dev libcz-asset-broker-dev libcz-louvre-dev libcz-settings-dev libcz-heaven-dev libcz-yoga-dev")
+    chroot(chroot_root, "DEBIAN_FRONTEND=noninteractive apt-get purge -y build-essential meson ninja-build pkgconf git libwayland-dev wayland-protocols libinput-dev libsystemd-dev libboost-dev libboost-container-dev libegl-dev libgl-dev libgles-dev libgbm-dev libdrm-dev libvulkan-dev libseat-dev libudev-dev libxkbcommon-dev libxcursor-dev libdisplay-info-dev libharfbuzz-dev libicu-dev libfontconfig-dev libfreetype-dev zlib1g-dev libpng-dev libwebp-dev libjpeg-dev libepoxy-dev spirv-tools libexpat1-dev libpipewire-0.3-dev libcz-core-dev libcz-skia-dev libcz-ream-dev libcz-kay-dev libcz-marco-dev libcz-asset-broker-dev libcz-louvre-dev libcz-heaven-dev libcz-yoga-dev")
     chroot(chroot_root, "apt-get autoremove -y")
     chroot(chroot_root, "apt-get clean")
 
     staged_run = chroot_root / "tmp" / PATCH_RUN
     run(["sudo", "cp", str(run_path), str(staged_run)])
-    chroot(chroot_root, f"bash /tmp/{PATCH_RUN} --no-reboot")
+    chroot(chroot_root, f"bash /tmp/{PATCH_RUN}")
     chroot(chroot_root, "test -x /usr/bin/cz-crystals && test -x /usr/bin/cz-shelf && "
                          "test -f /usr/bin/cz-crystals.cuarzo-original && "
                          "test -f /usr/bin/cz-shelf.cuarzo-original")
@@ -696,7 +721,7 @@ __CUARZO_PAYLOAD_BELOW__
     chroot(chroot_root, "test -x /usr/bin/cz-crystals && test -x /usr/bin/cz-shelf && "
                          "! test -e /usr/bin/cz-crystals.cuarzo-original && "
                          "! test -e /usr/bin/cz-shelf.cuarzo-original")
-    chroot(chroot_root, f"bash /tmp/{PATCH_RUN} --no-reboot")
+    chroot(chroot_root, f"bash /tmp/{PATCH_RUN}")
     chroot(chroot_root, f"rm -f /tmp/{PATCH_RUN}")
     shutil.rmtree(payload_dir, ignore_errors=True)
     print(f"[animation-patch] Ready: {run_path}", flush=True)
