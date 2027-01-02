@@ -7,12 +7,14 @@ import os
 import shutil
 import subprocess
 import tempfile
+import tarfile
 from pathlib import Path
 
 SHELF_SHA = "6b19324109a903814b3ea68212cba8882f21b2b7"
 CRYSTALS_SHA = "9e1b37959689f2d14102bb45ea931f033eb1d92a"
 PATCH_VERSION = "0.1.3-1"
 PATCH_DEB = f"cuarzo-animation-patch_{PATCH_VERSION}_amd64.deb"
+PATCH_RUN = "cuarzo-animation-patch_0.1.3_amd64.run"
 REPO = "zhouzhehong/cuarzo-clean-os"
 RELEASE_TAG = "v0.1.3"
 
@@ -158,7 +160,7 @@ def patch_shelf(shelf: Path) -> None:
     methods = r'''void Dock::captureMagnificationItems() noexcept
 {
     resetMagnification();
-    scene().root()->layout().calculate();
+    // AKScene calculates Yoga layout during render(); use the latest worldRect() from that pass.
 
     const auto add = [this](DockItem *item) {
         if (!item || item->itemScale() <= 0.01f)
@@ -596,47 +598,106 @@ exit 0
     for script in (debian / "postinst", debian / "prerm", debian / "postrm"):
         os.chmod(script, 0o755)
 
+    # The .deb is only an internal payload. Users receive one self-extracting .run file.
     output.mkdir(parents=True, exist_ok=True)
-    deb_path = output / PATCH_DEB
+    payload_dir = output / ".run-payload"
+    payload_dir.mkdir(parents=True, exist_ok=True)
+    deb_path = payload_dir / PATCH_DEB
     run(["dpkg-deb", "--root-owner-group", "--build", str(pkgroot), str(deb_path)])
     digest = hashlib.sha256(deb_path.read_bytes()).hexdigest()
-    (output / f"{PATCH_DEB}.sha256").write_text(f"{digest}  {PATCH_DEB}\n", encoding="utf-8")
+    deb_sha_path = payload_dir / f"{PATCH_DEB}.sha256"
+    deb_sha_path.write_text(f"{digest}  {PATCH_DEB}\\n", encoding="utf-8")
 
-    installer = f'''#!/bin/bash
+    run_header = """#!/usr/bin/env bash
 set -euo pipefail
-if [ "$(id -u)" -ne 0 ]; then
-  echo "请使用 sudo 运行本安装命令。" >&2
-  exit 1
+
+ASSET="__PATCH_DEB__"
+SELF="$(readlink -f -- "$0")"
+PAYLOAD_LINE="$(awk '/^__CUARZO_PAYLOAD_BELOW__$/ { print NR + 1; exit }' "$SELF")"
+if [[ -z "$PAYLOAD_LINE" ]]; then
+  echo "安装包数据区损坏。" >&2
+  exit 10
+fi
+
+if [[ "$(id -u)" -ne 0 ]]; then
+  echo "请使用 sudo 运行：sudo ./cuarzo-animation-patch_0.1.3_amd64.run" >&2
+  exit 11
 fi
 if ! dpkg -s cuarzo-desktop >/dev/null 2>&1; then
-  echo "此补丁仅适用于已安装 Cuarzo Clean OS / cuarzo-desktop 的系统。" >&2
-  exit 2
+  echo "此补丁仅适用于已安装 Cuarzo Clean OS（cuarzo-desktop）的系统。" >&2
+  exit 12
 fi
-asset="{PATCH_DEB}"
-url="https://github.com/{REPO}/releases/download/{RELEASE_TAG}/$asset"
-tmp="$(mktemp /tmp/cuarzo-animation-patch.XXXXXX.deb)"
-trap 'rm -f "$tmp"' EXIT
-curl -fL --retry 4 --connect-timeout 20 "$url" -o "$tmp"
-echo "{digest}  $tmp" | sha256sum -c -
-apt-get install -y "$tmp"
+if [[ "$#" -gt 1 || ( "$#" -eq 1 && "$1" != "--no-reboot" ) ]]; then
+  echo "用法：sudo ./cuarzo-animation-patch_0.1.3_amd64.run [--no-reboot]" >&2
+  exit 13
+fi
+
+TMP="$(mktemp -d /tmp/cuarzo-animation-patch.XXXXXX)"
+trap 'rm -rf "$TMP"' EXIT
+tail -n +"$PAYLOAD_LINE" "$SELF" | tar -xz -C "$TMP"
+(
+  cd "$TMP"
+  sha256sum -c "$ASSET.sha256"
+)
+dpkg -i "$TMP/$ASSET"
+dpkg -s cuarzo-animation-patch >/dev/null
 sync
-echo "补丁安装成功，正在重启进入 Genie + Dock Wave 桌面。"
+
+if [[ "$#" -eq 1 && "$1" == "--no-reboot" ]]; then
+  echo "Genie + Dock Wave 补丁已安装（测试模式未重启）。"
+  exit 0
+fi
+
+echo "Genie + Dock Wave 补丁安装成功，正在重启。"
 systemctl reboot
-'''
-    installer_path = output / "install-cuarzo-animation-patch.sh"
-    installer_path.write_text(installer, encoding="utf-8")
-    os.chmod(installer_path, 0o755)
+
+__CUARZO_PAYLOAD_BELOW__
+""".replace("__PATCH_DEB__", PATCH_DEB)
+
+    # Validate the shell header before appending the binary payload.
+    header_path = output / ".run-header-check.sh"
+    header_path.write_text(run_header, encoding="utf-8")
+    run(["bash", "-n", str(header_path)])
+    header_path.unlink()
+
+    archive_path = output / ".run-payload.tar.gz"
+    with tarfile.open(archive_path, "w:gz") as archive:
+        archive.add(deb_path, arcname=PATCH_DEB)
+        archive.add(deb_sha_path, arcname=f"{PATCH_DEB}.sha256")
+
+    run_path = output / PATCH_RUN
+    with run_path.open("wb") as target, archive_path.open("rb") as payload:
+        target.write(run_header.encode("utf-8"))
+        shutil.copyfileobj(payload, target)
+    run_path.chmod(0o755)
+    archive_path.unlink()
+    run_digest = hashlib.sha256(run_path.read_bytes()).hexdigest()
+    (output / f"{PATCH_RUN}.sha256").write_text(
+        f"{run_digest}  {PATCH_RUN}\\n", encoding="utf-8"
+    )
+
 
     chroot(chroot_root, "rm -rf /opt/cuarzo-animation-patch")
     chroot(chroot_root, "DEBIAN_FRONTEND=noninteractive apt-get purge -y build-essential meson ninja-build pkgconf git libwayland-dev wayland-protocols libinput-dev libsystemd-dev libboost-dev libboost-container-dev libegl-dev libgl-dev libgles-dev libgbm-dev libdrm-dev libvulkan-dev libseat-dev libudev-dev libxkbcommon-dev libxcursor-dev libdisplay-info-dev libharfbuzz-dev libicu-dev libfontconfig-dev libfreetype-dev zlib1g-dev libpng-dev libwebp-dev libjpeg-dev libepoxy-dev spirv-tools libexpat1-dev libpipewire-0.3-dev libcz-core-dev libcz-skia-dev libcz-ream-dev libcz-kay-dev libcz-marco-dev libcz-xdgkit-dev libcz-asset-broker-dev libcz-louvre-dev libcz-settings-dev libcz-heaven-dev libcz-yoga-dev")
     chroot(chroot_root, "apt-get autoremove -y")
     chroot(chroot_root, "apt-get clean")
 
-    staged_deb = chroot_root / "tmp" / PATCH_DEB
-    run(["sudo", "cp", str(deb_path), str(staged_deb)])
-    chroot(chroot_root, f"dpkg -i /tmp/{PATCH_DEB}")
-    chroot(chroot_root, f"rm -f /tmp/{PATCH_DEB}")
-    return deb_path
+    staged_run = chroot_root / "tmp" / PATCH_RUN
+    run(["sudo", "cp", str(run_path), str(staged_run)])
+    chroot(chroot_root, f"bash /tmp/{PATCH_RUN} --no-reboot")
+    chroot(chroot_root, "test -x /usr/bin/cz-crystals && test -x /usr/bin/cz-shelf && "
+                         "test -f /usr/bin/cz-crystals.cuarzo-original && "
+                         "test -f /usr/bin/cz-shelf.cuarzo-original")
+    # Prove removal restores both original upstream binaries, then reinstall for the live image.
+    chroot(chroot_root, "dpkg -r cuarzo-animation-patch")
+    chroot(chroot_root, "test -x /usr/bin/cz-crystals && test -x /usr/bin/cz-shelf && "
+                         "! test -e /usr/bin/cz-crystals.cuarzo-original && "
+                         "! test -e /usr/bin/cz-shelf.cuarzo-original")
+    chroot(chroot_root, f"bash /tmp/{PATCH_RUN} --no-reboot")
+    chroot(chroot_root, f"rm -f /tmp/{PATCH_RUN}")
+    shutil.rmtree(payload_dir, ignore_errors=True)
+    print(f"[animation-patch] Ready: {run_path}", flush=True)
+    return run_path
 
 
 def main() -> None:
@@ -644,8 +705,8 @@ def main() -> None:
     parser.add_argument("--chroot", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    deb = build_patch(args.chroot.resolve(), args.out.resolve())
-    print(f"[animation-patch] Ready: {deb}", flush=True)
+    run_path = build_patch(args.chroot.resolve(), args.out.resolve())
+    print(f"[animation-patch] Ready: {run_path}", flush=True)
 
 
 if __name__ == "__main__":
