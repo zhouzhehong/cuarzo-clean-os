@@ -27,8 +27,14 @@ jobs:
       - name: Download and print the previous build failure log
         run: |
           mkdir -p /tmp/v013-failure
-          gh release download v0.1.3 --pattern build-failure-log.txt --dir /tmp/v013-failure
-          cat /tmp/v013-failure/build-failure-log.txt
+          gh release download v0.1.3 --pattern status.txt --dir /tmp/v013-failure
+          echo "=== CURRENT BUILD STATUS ==="
+          cat /tmp/v013-failure/status.txt
+          gh release download v0.1.3 --pattern build-failure-log.txt --dir /tmp/v013-failure || true
+          if [ -f /tmp/v013-failure/build-failure-log.txt ]; then
+            echo "=== LAST BUILD FAILURE ==="
+            cat /tmp/v013-failure/build-failure-log.txt
+          fi
 
   build-iso:
     if: github.ref != 'refs/heads/inspect-v013-failure-log'
