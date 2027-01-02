@@ -278,7 +278,7 @@ def patch_crystals(crystals: Path) -> None:
     s = replace_once(
         s,
         "    SkIRect m_margins {};   // The decorations' shadow around the window in the image (LTRB)\n    AKImage m_node;\n",
-        "    SkIRect m_margins {};   // The decorations' shadow around the window in the image (LTRB)\n    std::shared_ptr<RImage> m_image;\n    SkRect m_imageRect {};\n    SkRect m_drawBounds {};\n    std::vector<GenieStrip> m_strips;\n    Float64 m_progress { 0.0 };\n    CanvasNode m_node;\n",
+        "    SkIRect m_margins {};   // The decorations' shadow around the window in the image (LTRB)\n    std::shared_ptr<RImage> m_image;\n    Int32 m_imageScale { 1 };\n    SkRect m_imageRect {};\n    SkRect m_drawBounds {};\n    std::vector<GenieStrip> m_strips;\n    Float64 m_progress { 0.0 };\n    CanvasNode m_node;\n",
         "Genie renderer state",
     )
     h.write_text(s, encoding="utf-8")
@@ -309,6 +309,12 @@ def patch_crystals(crystals: Path) -> None:
         "    m_node.setImage(image);\n    m_node.setVisible(true);\n",
         "    m_image = std::move(image);\n    m_imageRect = SkRect::MakeLTRB(m_window.left() - m_margins.left(),\n                                    m_window.top() - m_margins.top(),\n                                    m_window.right() + m_margins.right(),\n                                    m_window.bottom() + m_margins.bottom());\n    m_node.setVisible(true);\n",
         "Genie snapshot storage",
+    )
+    s = replace_once(
+        s,
+        "    const Int32 scale { std::max(1, Int32(std::ceil(output.scale()))) };\\n    Snapshot::Blur backdrop;\\n",
+        "    const Int32 scale { std::max(1, Int32(std::ceil(output.scale()))) };\\n    m_imageScale = scale; // Snapshot pixels are output-scale pixels; animation geometry is logical.\\n    Snapshot::Blur backdrop;\\n",
+        "Genie snapshot pixel scale",
     )
 
     old_update = '''void MinimizeAnimation::update(Float64 t) noexcept
@@ -470,7 +476,6 @@ void MinimizeAnimation::drawGenie(SkCanvas &canvas, SkISize size) noexcept
     if (!image)
         return;
 
-    const SkRect srcRect { SkRect::MakeWH(m_imageRect.width(), m_imageRect.height()) };
     const SkRect pixelRect { SkRect::MakeWH(SkScalar(image->width()), SkScalar(image->height())) };
     for (const GenieStrip &strip : m_strips)
     {
@@ -478,7 +483,8 @@ void MinimizeAnimation::drawGenie(SkCanvas &canvas, SkISize size) noexcept
         SkPath clip;
         for (Int32 i = 0; i < 4; i++)
         {
-            src[i] = strip.source[i];
+            // Source coordinates must use the snapshot's backing pixel scale; targets stay logical.
+            src[i] = SkPoint::Make(strip.source[i].x() * m_imageScale, strip.source[i].y() * m_imageScale);
             dst[i] = SkPoint::Make(strip.target[i].x() - m_drawBounds.left(), strip.target[i].y() - m_drawBounds.top());
         }
         clip.moveTo(dst[0]);
@@ -494,7 +500,7 @@ void MinimizeAnimation::drawGenie(SkCanvas &canvas, SkISize size) noexcept
         canvas.save();
         canvas.clipPath(clip, SkClipOp::kIntersect, true);
         canvas.concat(transform);
-        canvas.drawImageRect(image.get(), srcRect, SkSamplingOptions(SkFilterMode::kLinear));
+        canvas.drawImageRect(image.get(), pixelRect, SkSamplingOptions(SkFilterMode::kLinear));
         canvas.restore();
     }
 }
@@ -525,7 +531,7 @@ def build_patch(chroot_root: Path, output: Path) -> Path:
         "libexpat1-dev libpipewire-0.3-dev "
         "libcz-core-dev libcz-skia-dev libcz-ream-dev libcz-kay-dev libcz-marco-dev "
         "libcz-xdgkit-dev libcz-asset-broker-dev libcz-louvre-dev libcz-settings-dev "
-        "libcz-heaven-dev libcz-protocols-dev libcz-yoga-dev"
+        "libcz-heaven-dev libcz-yoga-dev"
     )
     chroot(chroot_root, f"DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends {build_deps}")
 
@@ -622,7 +628,7 @@ systemctl reboot
     os.chmod(installer_path, 0o755)
 
     chroot(chroot_root, "rm -rf /opt/cuarzo-animation-patch")
-    chroot(chroot_root, "DEBIAN_FRONTEND=noninteractive apt-get purge -y build-essential meson ninja-build pkgconf git libwayland-dev wayland-protocols libinput-dev libsystemd-dev libboost-dev libboost-container-dev libegl-dev libgl-dev libgles-dev libgbm-dev libdrm-dev libvulkan-dev libseat-dev libudev-dev libxkbcommon-dev libxcursor-dev libdisplay-info-dev libharfbuzz-dev libicu-dev libfontconfig-dev libfreetype-dev zlib1g-dev libpng-dev libwebp-dev libjpeg-dev libepoxy-dev spirv-tools libexpat1-dev libpipewire-0.3-dev libcz-core-dev libcz-skia-dev libcz-ream-dev libcz-kay-dev libcz-marco-dev libcz-xdgkit-dev libcz-asset-broker-dev libcz-louvre-dev libcz-settings-dev libcz-heaven-dev libcz-protocols-dev libcz-yoga-dev")
+    chroot(chroot_root, "DEBIAN_FRONTEND=noninteractive apt-get purge -y build-essential meson ninja-build pkgconf git libwayland-dev wayland-protocols libinput-dev libsystemd-dev libboost-dev libboost-container-dev libegl-dev libgl-dev libgles-dev libgbm-dev libdrm-dev libvulkan-dev libseat-dev libudev-dev libxkbcommon-dev libxcursor-dev libdisplay-info-dev libharfbuzz-dev libicu-dev libfontconfig-dev libfreetype-dev zlib1g-dev libpng-dev libwebp-dev libjpeg-dev libepoxy-dev spirv-tools libexpat1-dev libpipewire-0.3-dev libcz-core-dev libcz-skia-dev libcz-ream-dev libcz-kay-dev libcz-marco-dev libcz-xdgkit-dev libcz-asset-broker-dev libcz-louvre-dev libcz-settings-dev libcz-heaven-dev libcz-yoga-dev")
     chroot(chroot_root, "apt-get autoremove -y")
     chroot(chroot_root, "apt-get clean")
 
