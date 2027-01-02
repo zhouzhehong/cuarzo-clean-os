@@ -1,6 +1,1 @@
-=== gh version ===
-gh version 2.106.0 (2026-11-25)
-https://github.com/cli/cli/releases/tag/v2.106.0
-=== gh release view before ===
-failed to run git: fatal: not a git repository (or any of the parent directories): .git
-
+RELEASE_PUBLISHED_OK v0.1.17-anim-patch
