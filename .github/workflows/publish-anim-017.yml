@@ -1,0 +1,51 @@
+name: Publish Animation & Desk Patch 0.1.17 Release
+on:
+  push:
+    branches: ['release/anim-patch-0.1.17']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release-anim-0117
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REL: v0.1.17-anim-patch
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Download and verify 0.1.17 packages
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pkg0117 && cd /tmp/pkg0117
+          curl -fL --retry 5 --retry-all-errors -o cuarzo-animation-patch_0.1.17_amd64.run "https://aka.doubaocdn.com/s/h5UR7AVAXw"
+          curl -fL --retry 5 --retry-all-errors -o cuarzo-animation-patch-0.1.17-source.tar.gz "https://aka.doubaocdn.com/s/cJxHqjiKEg"
+          echo "59f86aa922e01b5b56e5ae0c43b499c4468c6db811f13eeac5a5ea61ee617bf2  cuarzo-animation-patch_0.1.17_amd64.run" | sha256sum -c -
+          echo "37ade3422e8a8a5cf97bfc7d00383fc1f2fe1ee4f52b8451d77ffffbc9be7ae9  cuarzo-animation-patch-0.1.17-source.tar.gz" | sha256sum -c -
+          sha256sum cuarzo-animation-patch_0.1.17_amd64.run cuarzo-animation-patch-0.1.17-source.tar.gz > SHA256SUMS.txt
+          tar -xzf cuarzo-animation-patch-0.1.17-source.tar.gz
+          cp cuarzo-animation-patch-0.1.17/patches/crystals-0.1.17.patch .
+          cp cuarzo-animation-patch-0.1.17/patches/desk-0.1.17.patch .
+      - name: Create or update GitHub Release and upload assets
+        run: |
+          set -euo pipefail
+          cd /tmp/pkg0117
+          NOTES="$GITHUB_WORKSPACE/RELEASE-NOTES-0.1.17.md"
+          gh release view "$REL" >/dev/null 2>&1 || gh release create "$REL" --target "${{ github.sha }}" --title "Cuarzo 动画与桌面补丁 0.1.17（原生图标闪光与桌面稳定修复）" --notes-file "$NOTES"
+          gh release edit "$REL" --notes-file "$NOTES"
+          gh release upload "$REL" --clobber \
+            cuarzo-animation-patch_0.1.17_amd64.run \
+            cuarzo-animation-patch-0.1.17-source.tar.gz \
+            crystals-0.1.17.patch \
+            desk-0.1.17.patch \
+            SHA256SUMS.txt
+          echo "RELEASE_PUBLISHED_OK $REL" > /tmp/publish-status.txt
+          gh release upload "$REL" --clobber /tmp/publish-status.txt || true
+      - name: Upload publish log on failure
+        if: failure()
+        run: |
+          ls -la /tmp/pkg0117 || true
