@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feat/cuarzo-genie-wave
+      - inspect-v013-failure-log
   workflow_dispatch:
 
 concurrency:
@@ -15,7 +16,22 @@ permissions:
   contents: write
 
 jobs:
+  inspect-failure-log:
+    if: github.ref == 'refs/heads/inspect-v013-failure-log'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download and print the previous build failure log
+        run: |
+          mkdir -p /tmp/v013-failure
+          gh release download v0.1.3 --pattern build-failure-log.txt --dir /tmp/v013-failure
+          cat /tmp/v013-failure/build-failure-log.txt
+
   build-iso:
+    if: github.ref != 'refs/heads/inspect-v013-failure-log'
     runs-on: ubuntu-24.04
     timeout-minutes: 115
     env:
