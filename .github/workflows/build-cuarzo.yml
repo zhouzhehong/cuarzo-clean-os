@@ -28,7 +28,7 @@ jobs:
         run: |
           mkdir -p /tmp/v013-failure
           gh release download v0.1.3 --pattern status.txt --dir /tmp/v013-failure
-          echo "=== CURRENT BUILD STATUS ($(date -u)) ==="
+          echo "=== CURRENT BUILD STATUS ($(date -u)) === "
           cat /tmp/v013-failure/status.txt
           gh release download v0.1.3 --pattern build-failure-log.txt --dir /tmp/v013-failure || true
           if [ -f /tmp/v013-failure/build-failure-log.txt ]; then
