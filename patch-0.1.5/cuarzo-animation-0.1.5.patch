@@ -1,0 +1,567 @@
+--- a/Crystals/src/Effects/MinimizeAnimation.cpp
++++ b/Crystals/src/Effects/MinimizeAnimation.cpp
+@@ -18,12 +18,20 @@
+ #include <Louvre/Seat/LOutput.h>
+ #include <Louvre/LCompositor.h>
+ #include <Core/CZEase.h>
++#include <CZ/skia/core/SkMatrix.h>
++#include <CZ/skia/core/SkPath.h>
++#include <CZ/skia/core/SkImage.h>
++#include <algorithm>
++#include <cmath>
++#include <utility>
+ #include <algorithm>
+ #include <list>
+ #include <memory>
+ 
+-// Timing modeled after the macOS "Scale" minimize effect.
+-static constexpr UInt32 DurationMs { 420 };
++// Two-stage Genie timing: the leading edge arrives before the trailing edge.
++static constexpr UInt32 MinimizeDurationMs { 560 };
++static constexpr UInt32 RestoreDurationMs { 480 };
++static constexpr Int32 GenieStrips { 128 };
+ 
+ static std::list<std::unique_ptr<MinimizeAnimation>> &Animations() noexcept
+ {
+@@ -86,7 +94,7 @@
+     m_surface(toplevel.surface()),
+     m_minimizing(minimizing),
+     m_source(source),
+-    m_anim(DurationMs,
++    m_anim(minimizing ? MinimizeDurationMs : RestoreDurationMs,
+         [this](CZAnimation *a) { update(a->value()); },
+         [this](CZAnimation *) {
+             update(1.0);
+@@ -112,7 +120,7 @@
+     m_lastDock = dockRect();
+ 
+     m_node.setVisible(false);
+-    m_node.enableAutoDamage(true);
++    m_node.onDraw = [this](SkCanvas &canvas, SkISize size){ drawGenie(canvas, size); };
+     m_node.layout().setPositionType(YGPositionTypeAbsolute);
+ 
+     // Above every window, below the dock (and the rest of the shell).
+@@ -241,6 +249,7 @@
+     // (a new window was never shown, and what's behind a minimized one may have changed).
+     auto &toplevel { *static_cast<ToplevelRole*>(m_toplevel.get()) };
+     const Int32 scale { std::max(1, Int32(std::ceil(output.scale()))) };
++    m_imageScale = scale; // Snapshot pixels are output-scale pixels; animation geometry is logical.
+     Snapshot::Blur backdrop;
+ 
+     if (!m_minimizing)
+@@ -259,7 +268,11 @@
+     if (!image)
+         return false;
+ 
+-    m_node.setImage(image);
++    m_image = std::move(image);
++    m_imageRect = SkRect::MakeLTRB(m_window.left() - m_margins.left(),
++                                    m_window.top() - m_margins.top(),
++                                    m_window.right() + m_margins.right(),
++                                    m_window.bottom() + m_margins.bottom());
+     m_node.setVisible(true);
+     return true;
+ }
+@@ -268,33 +281,151 @@
+ {
+     const SkRect dock { dockRect() };
+     m_lastDock = dock;
+-
+-    // Minimizing goes window -> dock, unminimizing dock -> window.
+-    const Float64 p { m_minimizing ? t : 1.0 - t };
+-    const SkScalar e { SkScalar(CZEase::InOutCubic(p)) };
+-
+-    // Keep the window's aspect ratio, fitting it inside the dock rect at the end.
+-    const SkRect &from { m_window };
+-    const SkScalar fit { std::min(dock.width() / std::max(1.f, from.width()), dock.height() / std::max(1.f, from.height())) };
+-    const SkRect to { SkRect::MakeXYWH(
+-        dock.centerX() - from.width() * fit * 0.5f,
+-        dock.centerY() - from.height() * fit * 0.5f,
+-        from.width() * fit,
+-        from.height() * fit) };
+-
+-    const SkRect r { SkRect::MakeLTRB(
+-        from.left() + (to.left() - from.left()) * e,
+-        from.top() + (to.top() - from.top()) * e,
+-        from.right() + (to.right() - from.right()) * e,
+-        from.bottom() + (to.bottom() - from.bottom()) * e) };
+-
+-    // The shadow around it, scaled with it (the image is scaled uniformly)
+-    const SkScalar s { r.width() / std::max(1.f, from.width()) };
+-    m_node.layout().setPosition(YGEdgeLeft, r.x() - m_margins.left() * s);
+-    m_node.layout().setPosition(YGEdgeTop, r.y() - m_margins.top() * s);
+-    m_node.layout().setWidth(std::max(1.f, r.width() + (m_margins.left() + m_margins.right()) * s));
+-    m_node.layout().setHeight(std::max(1.f, r.height() + (m_margins.top() + m_margins.bottom()) * s));
+-
+-    // Fades out over the second half, as it lands on the dock item.
+-    m_node.setOpacity(std::clamp(SkScalar(2.0 - 2.0 * p), 0.f, 1.f));
+-}
++    m_progress = std::clamp(m_minimizing ? t : 1.0 - t, 0.0, 1.0);
++
++    if (!m_image || m_imageRect.isEmpty())
++        return;
++
++    // Shelf reports the real dock-icon rectangle through foreign-toplevel-management.
++    const SkRect icon { dock.makeOffset(-m_imageRect.x(), -m_imageRect.y()) };
++    const SkScalar w { m_imageRect.width() }, h { m_imageRect.height() };
++    const SkScalar dx { icon.centerX() - w * 0.5f };
++    const SkScalar dy { icon.centerY() - h * 0.5f };
++    enum class Side { Bottom, Top, Right, Left };
++    const Side side { std::fabs(dy) >= std::fabs(dx) ? (dy >= 0.f ? Side::Bottom : Side::Top)
++                                                       : (dx >= 0.f ? Side::Right : Side::Left) };
++    struct FunnelRect { SkScalar a0, a1, b0, b1; };
++    const auto toFunnel = [side](const SkRect &r) -> FunnelRect {
++        switch (side)
++        {
++        case Side::Bottom: return { r.left(), r.right(), r.top(), r.bottom() };
++        case Side::Top:    return { r.left(), r.right(), -r.bottom(), -r.top() };
++        case Side::Right:  return { r.top(), r.bottom(), r.left(), r.right() };
++        case Side::Left:   return { r.top(), r.bottom(), -r.right(), -r.left() };
++        }
++        return {};
++    };
++    const auto fromFunnel = [side](SkScalar a, SkScalar b) -> SkPoint {
++        switch (side)
++        {
++        case Side::Bottom: return SkPoint::Make(a, b);
++        case Side::Top:    return SkPoint::Make(a, -b);
++        case Side::Right:  return SkPoint::Make(b, a);
++        case Side::Left:   return SkPoint::Make(-b, a);
++        }
++        return SkPoint::Make(a, b);
++    };
++
++    const FunnelRect win { toFunnel(SkRect::MakeWH(w, h)) };
++    const FunnelRect dst { toFunnel(icon) };
++    const SkScalar depth { std::max(1.f, dst.b0 - win.b0) };
++    constexpr SkScalar Curvature { 0.85f }, Absorb { 0.60f }, LeadingArrival { 0.58f }, TrailingDeparture { 0.38f };
++    const SkScalar c1 { 0.04f + 0.10f * (1.f - Curvature) };
++    const SkScalar c2 { 0.55f + (0.24f - 0.55f) * Curvature };
++    const auto clamp01 = [](SkScalar x){ return std::clamp(x, 0.f, 1.f); };
++    const auto smooth = [&clamp01](SkScalar x){ const SkScalar q { clamp01(x) }; return q * q * (3.f - 2.f * q); };
++    const auto bezier = [](SkScalar q, SkScalar p1, SkScalar p2) {
++        const SkScalar u { 1.f - q };
++        return 3.f * u * u * q * p1 + 3.f * u * q * q * p2 + q * q * q;
++    };
++    const SkScalar lead { smooth(SkScalar(m_progress) / LeadingArrival) };
++    const SkScalar trail { smooth((SkScalar(m_progress) - TrailingDeparture) / (1.f - TrailingDeparture)) };
++    const SkScalar bEnd { dst.b0 + Absorb * std::max(0.f, dst.b1 - dst.b0) };
++    const SkScalar bLead { win.b1 + (bEnd - win.b1) * lead };
++    const SkScalar bTrail { win.b0 + (bEnd - win.b0) * trail };
++    const auto widthAt = [&](SkScalar b) {
++        const SkScalar tau { clamp01((b - win.b0) / depth) };
++        const SkScalar amount { bezier(tau, c1, c2) * lead };
++        return std::pair<SkScalar, SkScalar> {
++            win.a0 + (dst.a0 - win.a0) * amount,
++            win.a1 + (dst.a1 - win.a1) * amount
++        };
++    };
++
++    m_strips.clear();
++    m_strips.reserve(GenieStrips);
++    SkScalar left { SK_ScalarInfinity }, top { SK_ScalarInfinity };
++    SkScalar right { -SK_ScalarInfinity }, bottom { -SK_ScalarInfinity };
++    for (Int32 i = 0; i < GenieStrips; i++)
++    {
++        const SkScalar v0 { SkScalar(i) / GenieStrips }, v1 { SkScalar(i + 1) / GenieStrips };
++        const SkScalar srcB0 { win.b0 + (win.b1 - win.b0) * v0 };
++        const SkScalar srcB1 { win.b0 + (win.b1 - win.b0) * v1 };
++        const SkScalar b0 { bTrail + (bLead - bTrail) * v0 };
++        const SkScalar b1 { bTrail + (bLead - bTrail) * v1 };
++        const auto [aL0, aR0] { widthAt(b0) };
++        const auto [aL1, aR1] { widthAt(b1) };
++        if (std::fabs(b1 - b0) < 0.0005f || std::min(aR0 - aL0, aR1 - aL1) < 0.0005f)
++            continue;
++
++        GenieStrip strip;
++        strip.source[0] = fromFunnel(win.a0, srcB0);
++        strip.source[1] = fromFunnel(win.a1, srcB0);
++        strip.source[2] = fromFunnel(win.a1, srcB1);
++        strip.source[3] = fromFunnel(win.a0, srcB1);
++        strip.target[0] = fromFunnel(aL0, b0);
++        strip.target[1] = fromFunnel(aR0, b0);
++        strip.target[2] = fromFunnel(aR1, b1);
++        strip.target[3] = fromFunnel(aL1, b1);
++        for (const SkPoint &point : strip.target)
++        {
++            left = std::min(left, point.x()); top = std::min(top, point.y());
++            right = std::max(right, point.x()); bottom = std::max(bottom, point.y());
++        }
++        m_strips.emplace_back(strip);
++    }
++
++    if (m_strips.empty() || !std::isfinite(left) || !std::isfinite(top))
++    {
++        m_node.setVisible(false);
++        return;
++    }
++
++    m_drawBounds = SkRect::MakeLTRB(left, top, std::max(left + 1.f, right), std::max(top + 1.f, bottom));
++    m_node.layout().setPosition(YGEdgeLeft, m_imageRect.x() + m_drawBounds.left());
++    m_node.layout().setPosition(YGEdgeTop, m_imageRect.y() + m_drawBounds.top());
++    m_node.layout().setWidth(std::max(1.f, m_drawBounds.width()));
++    m_node.layout().setHeight(std::max(1.f, m_drawBounds.height()));
++
++    const SkScalar fade { 1.f - smooth((SkScalar(m_progress) - 0.84f) / 0.16f) };
++    m_node.setOpacity(fade);
++    m_node.setVisible(true);
++    m_node.redraw();
++}
++
++void MinimizeAnimation::drawGenie(SkCanvas &canvas, SkISize size) noexcept
++{
++    if (!m_image || m_strips.empty() || size.isEmpty())
++        return;
++    const auto image { m_image->skImage() };
++    if (!image)
++        return;
++
++    const SkRect pixelRect { SkRect::MakeWH(SkScalar(image->width()), SkScalar(image->height())) };
++    for (const GenieStrip &strip : m_strips)
++    {
++        SkPoint src[4], dst[4];
++        SkPath clip;
++        for (Int32 i = 0; i < 4; i++)
++        {
++            // Source coordinates must use the snapshot's backing pixel scale; targets stay logical.
++            src[i] = SkPoint::Make(strip.source[i].x() * m_imageScale, strip.source[i].y() * m_imageScale);
++            dst[i] = SkPoint::Make(strip.target[i].x() - m_drawBounds.left(), strip.target[i].y() - m_drawBounds.top());
++        }
++        clip.moveTo(dst[0]);
++        clip.lineTo(dst[1]);
++        clip.lineTo(dst[2]);
++        clip.lineTo(dst[3]);
++        clip.close();
++
++        SkMatrix transform;
++        if (!transform.setPolyToPoly(src, dst, 4))
++            continue;
++
++        canvas.save();
++        canvas.clipPath(clip, SkClipOp::kIntersect, true);
++        canvas.concat(transform);
++        canvas.drawImageRect(image.get(), pixelRect, SkSamplingOptions(SkFilterMode::kLinear));
++        canvas.restore();
++    }
++}
+--- a/Crystals/src/Effects/MinimizeAnimation.h
++++ b/Crystals/src/Effects/MinimizeAnimation.h
+@@ -2,7 +2,10 @@
+ #define MINIMIZEANIMATION_H
+ 
+ #include <Core/Types.h>
+-#include <AK/Nodes/AKImage.h>
++#include <Capture/CanvasNode.h>
++#include <Ream/RImage.h>
++#include <CZ/skia/core/SkCanvas.h>
++#include <vector>
+ #include <Core/CZLinearAnimation.h>
+ #include <Core/CZWeak.h>
+ #include <Core/CZObject.h>
+@@ -52,6 +55,9 @@
+     void update(Float64 t) noexcept;
+     SkRect windowRect() const noexcept;
+     SkRect dockRect() const noexcept;
++    void drawGenie(SkCanvas &canvas, SkISize size) noexcept;
++
++    struct GenieStrip { SkPoint source[4]; SkPoint target[4]; };
+ 
+     CZWeak<LToplevelRole> m_toplevel;
+     LSurface *m_surface;
+@@ -63,7 +69,13 @@
+     SkRect m_source {};     // Fixed rect used instead of the dock's (see StartFrom())
+     const LOutput *m_dockOutput { nullptr }; // Where the cursor was when it started: that screen's dock
+     SkIRect m_margins {};   // The decorations' shadow around the window in the image (LTRB)
+-    AKImage m_node;
++    std::shared_ptr<RImage> m_image;
++    Int32 m_imageScale { 1 };
++    SkRect m_imageRect {};
++    SkRect m_drawBounds {};
++    std::vector<GenieStrip> m_strips;
++    Float64 m_progress { 0.0 };
++    CanvasNode m_node;
+     CZLinearAnimation m_anim;
+ };
+ 
+--- a/Shelf/src/Surfaces/Dock.cpp
++++ b/Shelf/src/Surfaces/Dock.cpp
+@@ -34,6 +34,21 @@
+     m_showTimer([this](CZTimer *) { show(); })
+ {
+     setBlurMaterial(MBlurMaterial::Dock);
++
++    // Hover magnification is independent of DockItem's add/remove scale animation.
++    m_magnificationAnim.setDuration(136);
++    m_magnificationAnim.onUpdate.subscribe(this, [this](CZAnimation *a){
++        const SkScalar t { SkScalar(a->value()) };
++        const SkScalar eased { 0.5f - 0.5f * std::cos(SK_ScalarPI * t) };
++        m_magnificationAmount = m_magnificationFrom + (m_magnificationTo - m_magnificationFrom) * eased;
++        updateMagnification();
++    });
++    m_magnificationAnim.onFinish.subscribe(this, [this](CZAnimation*){
++        m_magnificationAmount = m_magnificationTo;
++        updateMagnification();
++        if (m_magnificationTo <= 0.f)
++            resetMagnification();
++    });
+     // The empty slot for dropped .desktop files (see openPinGap()): never takes input.
+     {
+         m_pinGap.setPassive();
+@@ -253,6 +268,8 @@
+     apps.layout().setGap(YGGutterColumn, m.spacing);
+     others.layout().setGap(YGGutterColumn, m.spacing);
+ 
++    resetMagnification();
++
+     for (auto &item : m_appItems)
+         item->setMetrics(m);
+ 
+@@ -294,6 +311,7 @@
+ 
+ void Dock::rebuildItems() noexcept
+ {
++    resetMagnification();
+     // Not while an app is being dragged (its item must survive): rebuilt when the drag ends.
+     if (reordering())
+     {
+@@ -646,6 +664,7 @@
+ 
+ void Dock::hide() noexcept
+ {
++    setMagnificationTarget(false);
+     // Kept while Exposé shows (see setExposeShown())
+     if (m_exposeShown)
+         return;
+@@ -733,11 +752,29 @@
+ 
+         if (m_pointerInside && m_progress == 0.0 && !m_slide.isRunning())
+             m_showTimer.start(DOCK_SHOW_DELAY_MS);
++        if (m_pointerInside && m_progress >= 1.0 && !m_slide.isRunning())
++        {
++            const SkIRect row { apps.worldRect() };
++            if (pos.x() >= row.left() - 12 && pos.x() <= row.right() + 12 &&
++                pos.y() >= row.top() - 24 && pos.y() <= row.bottom() + 24)
++            {
++                if (m_magnificationItems.empty())
++                    captureMagnificationItems();
++                m_magnificationPointer = pos.x();
++                setMagnificationTarget(true);
++                updateMagnification();
++            }
++            else
++                setMagnificationTarget(false);
++        }
++        else
++            setMagnificationTarget(false);
+         break;
+     }
+     case CZEvent::Type::PointerLeave:
+     case CZEvent::Type::TabletToolLeave:
+         m_pointerInside = false;
++        setMagnificationTarget(false);
+         m_showTimer.stop();
+         hideLabels();
+ 
+@@ -849,6 +886,7 @@
+ 
+ void Dock::startDrag(DockItem &item, const CZPointerButtonEvent &press) noexcept
+ {
++    resetMagnification();
+     if (reordering() || menuOpen())
+         return;
+ 
+@@ -1754,6 +1792,111 @@
+ void Dock::setupItem(DockItem &item) noexcept
+ {
+     item.onHoverChanged = [this, &item](bool hovered){ itemHoverChanged(item, hovered); };
++}
++
++void Dock::captureMagnificationItems() noexcept
++{
++    resetMagnification();
++    // AKScene calculates Yoga layout during render(); use the latest worldRect() from that pass.
++
++    const auto add = [this](DockItem *item) {
++        if (!item || item->itemScale() <= 0.01f)
++            return;
++        const SkIRect r { item->worldRect() };
++        if (r.width() <= 0 || r.height() <= 0)
++            return;
++        m_magnificationItems.push_back({ item, SkScalar(r.left()), SkScalar(r.right()) });
++    };
++
++    add(m_deskItem.get());
++    add(m_launchpadItem.get());
++    for (auto &item : m_appItems)
++        add(item.get());
++
++    std::stable_sort(m_magnificationItems.begin(), m_magnificationItems.end(),
++        [](const MagnificationItem &a, const MagnificationItem &b){ return a.left < b.left; });
++}
++
++void Dock::resetMagnification() noexcept
++{
++    m_magnificationAnim.pause();
++    m_magnificationAmount = m_magnificationFrom = m_magnificationTo = 0.f;
++    m_magnificationPointer = 0.f;
++    for (auto &entry : m_magnificationItems)
++        if (entry.item)
++            entry.item->setMagnification(1.f, 0.f);
++    m_magnificationItems.clear();
++    apps.layout().setPosition(YGEdgeLeft, 0.f);
++}
++
++void Dock::setMagnificationTarget(bool enabled) noexcept
++{
++    if (enabled && (menuOpen() || reordering() || divider.dragging() || m_progress < 1.0 || m_slide.isRunning()))
++        enabled = false;
++
++    const SkScalar target { enabled ? 1.f : 0.f };
++    if (std::fabs(target - m_magnificationTo) < 0.0001f && m_magnificationAnim.isRunning())
++        return;
++    if (std::fabs(target - m_magnificationAmount) < 0.0001f && !m_magnificationAnim.isRunning())
++    {
++        if (!enabled)
++            resetMagnification();
++        return;
++    }
++
++    if (enabled && m_magnificationItems.empty())
++        captureMagnificationItems();
++    if (m_magnificationItems.empty())
++        return;
++
++    m_magnificationAnim.pause();
++    m_magnificationFrom = m_magnificationAmount;
++    m_magnificationTo = target;
++    const SkScalar change { std::fabs(m_magnificationTo - m_magnificationFrom) * m_metrics.tile };
++    const UInt32 duration { UInt32(std::floor(1.f + 42.f * std::log(1.f + change / 2.f))) };
++    m_magnificationAnim.setDuration(std::max<UInt32>(1, duration));
++    m_magnificationAnim.reset();
++}
++
++void Dock::updateMagnification() noexcept
++{
++    if (m_magnificationItems.empty())
++        return;
++
++    constexpr SkScalar Peak { 1.32f };
++    const SkScalar tile { m_metrics.tile };
++    const SkScalar radius { 3.f * tile };
++    const SkScalar amplitude { (Peak - 1.f) * tile * m_magnificationAmount / (2.f * std::sin(SK_ScalarPI / 12.f)) };
++    const auto displacement = [this, radius, amplitude](SkScalar x) {
++        const SkScalar t { std::clamp((x - m_magnificationPointer) / radius, -1.f, 1.f) };
++        return amplitude * std::sin(t * SK_ScalarPI * 0.5f);
++    };
++    const auto warp = [&displacement](SkScalar x){ return x + displacement(x); };
++
++    for (size_t i = 0; i < m_magnificationItems.size(); i++)
++    {
++        auto &entry { m_magnificationItems[i] };
++        if (!entry.item)
++            continue;
++        const SkScalar width { std::max(1.f, entry.right - entry.left) };
++        const SkScalar newLeft { warp(entry.left) };
++        const SkScalar newRight { warp(entry.right) };
++        const SkScalar scale { std::clamp((newRight - newLeft) / width, 1.f, Peak) };
++        SkScalar extraGap { 0.f };
++        if (i + 1 < m_magnificationItems.size())
++        {
++            const auto &next { m_magnificationItems[i + 1] };
++            const SkScalar oldGap { std::max(0.f, next.left - entry.right) };
++            const SkScalar newGap { std::max(0.f, warp(next.left) - newRight) };
++            extraGap = newGap - oldGap;
++        }
++        entry.item->setMagnification(scale, extraGap);
++    }
++
++    // Keep the app group visually centred while the two ends expand by different amounts.
++    const auto &first { m_magnificationItems.front() };
++    const auto &last { m_magnificationItems.back() };
++    apps.layout().setPosition(YGEdgeLeft, (displacement(first.left) + displacement(last.right)) * 0.5f);
+ }
+ 
+ void Dock::itemHoverChanged(DockItem &item, bool hovered) noexcept
+--- a/Shelf/src/Surfaces/Dock.h
++++ b/Shelf/src/Surfaces/Dock.h
+@@ -257,6 +257,10 @@
+     void dndLeft() noexcept;
+     SkIRect thumbnailRect(Int32 index, Int32 count) const noexcept;
+     void itemHoverChanged(DockItem &item, bool hovered) noexcept;
++    void setMagnificationTarget(bool enabled) noexcept;
++    void updateMagnification() noexcept;
++    void resetMagnification() noexcept;
++    void captureMagnificationItems() noexcept;
+     void showLabel(DockItem &item) noexcept;
+ 
+     /// Points @p tooltip at @p item (caret at its top edge), kept DOCK_TOOLTIP_SCREEN_MARGIN away
+@@ -312,6 +316,12 @@
+     SkPoint m_lastDragPos {};     // Latest pointer position seen during the drag (surface coordinates)
+     bool m_lastDragPosValid { false };
+ 
++    struct MagnificationItem { DockItem *item { nullptr }; SkScalar left { 0.f }, right { 0.f }; };
++    std::vector<MagnificationItem> m_magnificationItems;
++    SkScalar m_magnificationAmount { 0.f }, m_magnificationFrom { 0.f }, m_magnificationTo { 0.f };
++    SkScalar m_magnificationPointer { 0.f };
++    CZLinearAnimation m_magnificationAnim;
++
+     // Launch feedback, by app id.
+     std::unordered_map<std::string, std::unique_ptr<LaunchBounce>> m_bounces;
+ 
+--- a/Shelf/src/Nodes/DockItem.cpp
++++ b/Shelf/src/Nodes/DockItem.cpp
+@@ -62,6 +62,16 @@
+     applySize();
+ }
+ 
++void DockItem::setMagnification(SkScalar scale, SkScalar extraGap) noexcept
++{
++    scale = std::clamp(scale, 1.f, 2.f);
++    if (std::fabs(scale - m_magnification) < 0.0001f && std::fabs(extraGap - m_magnifiedGap) < 0.0001f)
++        return;
++    m_magnification = scale;
++    m_magnifiedGap = extraGap;
++    applySize();
++}
++
+ void DockItem::setItemScale(SkScalar scale) noexcept
+ {
+     scale = std::clamp(scale, 0.f, 1.f);
+@@ -89,7 +99,7 @@
+ void DockItem::applySize() noexcept
+ {
+     const DockMetrics &m { m_metrics };
+-    const SkScalar tile { m.tile * m_scale };
++    const SkScalar tile { m.tile * m_scale * m_magnification };
+     layout().setWidth(tile);
+     layout().setHeight(tile);
+     icon.setFullSize(m.tile);
+@@ -97,7 +107,7 @@
+ 
+     // The gap next to it grows with it too (a collapsed item takes no room at all): it takes
+     // itemScale() * (tile + spacing), see Dock::itemsWidth()
+-    layout().setMargin(YGEdgeRight, -(1.f - m_scale) * m.spacing);
++    layout().setMargin(YGEdgeRight, -(1.f - m_scale) * m.spacing + m_magnifiedGap);
+ 
+     // The badge covers ~45% of the tile, like the app icon on a minimized window in the macOS Dock.
+     const SkScalar badgeSize { tile * 0.45f };
+--- a/Shelf/src/Nodes/DockItem.h
++++ b/Shelf/src/Nodes/DockItem.h
+@@ -23,6 +23,9 @@
+     DockItem(std::shared_ptr<RImage> icon, AKNode *parent = nullptr) noexcept;
+ 
+     void setMetrics(const DockMetrics &metrics) noexcept;
++
++    /// Independent hover magnification and the additional gap following this tile.
++    void setMagnification(SkScalar scale, SkScalar extraGap) noexcept;
+ 
+     /// Size factor of the whole item (0 = collapsed, 1 = a full tile), used to grow/shrink it.
+     void setItemScale(SkScalar scale) noexcept;
+@@ -115,6 +118,7 @@
+     bool m_dropTarget { false }, m_darkPressed { false };
+     void applySize() noexcept;
+     DockMetrics m_metrics { DockMetrics::Make(DOCK_TILE_SIZE_DEFAULT) };
++    SkScalar m_magnification { 1.f }, m_magnifiedGap { 0.f };
+     SkScalar m_scale { 1.f }, m_scaleFrom { 1.f }, m_scaleTo { 1.f };
+     std::function<void()> m_scaleDone;
+     CZLinearAnimation m_scaleAnim;
