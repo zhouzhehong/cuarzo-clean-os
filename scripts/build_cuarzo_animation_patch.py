@@ -606,7 +606,7 @@ exit 0
     run(["dpkg-deb", "--root-owner-group", "--build", str(pkgroot), str(deb_path)])
     digest = hashlib.sha256(deb_path.read_bytes()).hexdigest()
     deb_sha_path = payload_dir / f"{PATCH_DEB}.sha256"
-    deb_sha_path.write_text(f"{digest}  {PATCH_DEB}\\n", encoding="utf-8")
+    deb_sha_path.write_text(f"{digest}  {PATCH_DEB}\n", encoding="utf-8")
 
     run_header = """#!/usr/bin/env bash
 set -euo pipefail
@@ -673,7 +673,7 @@ __CUARZO_PAYLOAD_BELOW__
     archive_path.unlink()
     run_digest = hashlib.sha256(run_path.read_bytes()).hexdigest()
     (output / f"{PATCH_RUN}.sha256").write_text(
-        f"{run_digest}  {PATCH_RUN}\\n", encoding="utf-8"
+        f"{run_digest}  {PATCH_RUN}\n", encoding="utf-8"
     )
 
 
