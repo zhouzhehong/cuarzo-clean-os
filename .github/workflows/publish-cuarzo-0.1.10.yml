@@ -1,0 +1,52 @@
+name: Publish Cuarzo 0.1.10 patch to existing release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/publish-cuarzo-0.1.10.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-cuarzo-v0.1.5
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Doubao-built installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --retry-all-errors \
+            "https://aka.doubaocdn.com/s/d4fw8OjWhi" \
+            --output /tmp/cuarzo-animation-patch_0.1.10_amd64.run
+          echo "ef631a63d99f08487eeba57fc32fd4c96663a502a0611e9e7a87f1fdd5cea5b0  /tmp/cuarzo-animation-patch_0.1.10_amd64.run" | sha256sum --check
+          test "$(head -n 1 /tmp/cuarzo-animation-patch_0.1.10_amd64.run)" = '#!/usr/bin/env bash'
+
+      - name: Replace existing v0.1.5 release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release view v0.1.5 --repo zhouzhehong/cuarzo-clean-os >/dev/null
+          gh release upload v0.1.5 \
+            /tmp/cuarzo-animation-patch_0.1.10_amd64.run#cuarzo-animation-patch_0.1.5_amd64.run \
+            --repo zhouzhehong/cuarzo-clean-os --clobber
+
+      - name: Verify published release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/release-verify
+          gh release download v0.1.5 --repo zhouzhehong/cuarzo-clean-os \
+            --pattern cuarzo-animation-patch_0.1.5_amd64.run \
+            --dir /tmp/release-verify --clobber
+          echo "ef631a63d99f08487eeba57fc32fd4c96663a502a0611e9e7a87f1fdd5cea5b0  /tmp/release-verify/cuarzo-animation-patch_0.1.5_amd64.run" | sha256sum --check
