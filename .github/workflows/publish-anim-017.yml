@@ -33,25 +33,34 @@ jobs:
           cp cuarzo-animation-patch-0.1.17/patches/desk-0.1.17.patch .
       - name: Create or update GitHub Release and upload assets
         run: |
-          set -euo pipefail
           cd /tmp/pkg0117
           NOTES="$GITHUB_WORKSPACE/RELEASE-NOTES-0.1.17.md"
-          gh release view "$REL" >/dev/null 2>&1 || gh release create "$REL" --target release/anim-patch-0.1.17 --title "Cuarzo 动画与桌面补丁 0.1.17（原生图标闪光与桌面稳定修复）" --notes-file "$NOTES"
-          gh release edit "$REL" --notes-file "$NOTES"
-          gh release upload "$REL" --clobber \
-            cuarzo-animation-patch_0.1.17_amd64.run \
-            cuarzo-animation-patch-0.1.17-source.tar.gz \
-            crystals-0.1.17.patch \
-            desk-0.1.17.patch \
-            SHA256SUMS.txt
-          echo "RELEASE_PUBLISHED_OK $REL" > /tmp/publish.log
+          {
+            echo "=== gh version ==="
+            gh --version
+            echo "=== gh release view before ==="
+            gh release view "$REL"
+            echo "view rc=$?"
+            echo "=== gh release create ==="
+            gh release create "$REL" --target "release/anim-patch-0.1.17" --title "Cuarzo 动画与桌面补丁 0.1.17" --notes-file "$NOTES"
+            echo "create rc=$?"
+            echo "=== gh release upload ==="
+            gh release upload "$REL" --clobber \
+              cuarzo-animation-patch_0.1.17_amd64.run \
+              cuarzo-animation-patch-0.1.17-source.tar.gz \
+              crystals-0.1.17.patch \
+              desk-0.1.17.patch \
+              SHA256SUMS.txt
+            echo "upload rc=$?"
+            echo "=== gh release edit ==="
+            gh release edit "$REL" --notes-file "$NOTES"
+            echo "edit rc=$?"
+          } > /tmp/publish.log 2>&1
       - name: Save and commit publish log for inspection
         if: always()
         run: |
-          set -euo pipefail
           cd "$GITHUB_WORKSPACE"
-          ls -la /tmp/pkg0117 >> /tmp/pkg0117/PUBLISH-LOG-0.1.17.txt 2>&1 || true
-          cp /tmp/publish.log PUBLISH-LOG-0.1.17.txt 2>/dev/null || echo "no log" > PUBLISH-LOG-0.1.17.txt
+          cp /tmp/publish.log PUBLISH-LOG-0.1.17.txt 2>/dev/null || cp /tmp/pkg0117/SHA256SUMS.txt PUBLISH-LOG-0.1.17.txt 2>/dev/null || echo "no log" > PUBLISH-LOG-0.1.17.txt
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add PUBLISH-LOG-0.1.17.txt
