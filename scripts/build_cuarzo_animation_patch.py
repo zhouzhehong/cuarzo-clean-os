@@ -19,9 +19,11 @@ RELEASE_TAG = "v0.1.3"
 
 def run(args: list[str], *, cwd: Path | None = None) -> str:
     print("[animation-patch] RUN:", " ".join(map(str, args)), flush=True)
-    p = subprocess.run(args, cwd=cwd, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    p = subprocess.run(args, cwd=cwd, check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if p.stdout:
-        print(p.stdout[-6000:], flush=True)
+        print(p.stdout[-16000:], flush=True)
+    if p.returncode:
+        raise RuntimeError(f"Command failed with exit code {p.returncode}: {' '.join(map(str, args))}")
     return p.stdout
 
 
