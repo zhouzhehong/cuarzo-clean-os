@@ -302,8 +302,8 @@ def patch_crystals(crystals: Path) -> None:
     s = replace_once(s, "    m_anim(DurationMs,\n", "    m_anim(minimizing ? MinimizeDurationMs : RestoreDurationMs,\n", "Genie animation duration")
     s = replace_once(
         s,
-        "    m_node.setVisible(false);\n",
-        "    m_node.setVisible(false);\n    m_node.onDraw = [this](SkCanvas &canvas, SkISize size){ drawGenie(canvas, size); };\n",
+        "    m_node.setVisible(false);\n    m_node.layout().setPositionType(YGPositionTypeAbsolute);\n",
+        "    m_node.setVisible(false);\n    m_node.onDraw = [this](SkCanvas &canvas, SkISize size){ drawGenie(canvas, size); };\n    m_node.layout().setPositionType(YGPositionTypeAbsolute);\n",
         "Genie CanvasNode draw callback",
     )
     s = replace_once(
