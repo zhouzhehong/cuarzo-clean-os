@@ -287,7 +287,7 @@ def patch_crystals(crystals: Path) -> None:
 
     cpp = crystals / "src/Effects/MinimizeAnimation.cpp"
     s = cpp.read_text(encoding="utf-8")
-    s = replace_once(s, "    m_node.enableAutoDamage(true);\\n", "", "remove AKImage-only damage API")
+    s = replace_once(s, "    m_node.enableAutoDamage(true);\n", "", "remove AKImage-only damage API")
     s = replace_once(
         s,
         "#include <Core/CZEase.h>\n",
