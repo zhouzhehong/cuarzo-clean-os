@@ -15,17 +15,17 @@
 - Release 页面：https://github.com/zhouzhehong/cuarzo-clean-os/releases/tag/v0.1.3
 - ISO 直链：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.3/Cuarzo-Clean-OS-0.1-amd64.iso
 - SHA256 校验值：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.3/SHA256SUMS.txt
-- 补丁包：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.3/cuarzo-animation-patch_0.1.3-1_amd64.deb
-- 补丁包 SHA256：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.3/cuarzo-animation-patch_0.1.3-1_amd64.deb.sha256
+- 动画补丁安装程序（自解压 `.run`）：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.3/cuarzo-animation-patch_0.1.3_amd64.run
+- 安装程序 SHA256：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.3/cuarzo-animation-patch_0.1.3_amd64.run.sha256
 - 纯净度审计报告：https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.3/FINAL_AUDIT.txt
 
 已有 Cuarzo Clean OS 0.1 系统可用下面一条命令安装动画补丁；补丁安装完成后会自动重启。ISO 0.1.1 已预装同一补丁：
 
 ```bash
-tmp="$(mktemp)" && curl -fsSL https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.3/install-cuarzo-animation-patch.sh -o "$tmp" && sudo bash "$tmp"; rc=$?; rm -f "$tmp"; exit "$rc"
+tmp="$(mktemp --suffix=.run)" && curl -fL https://github.com/zhouzhehong/cuarzo-clean-os/releases/download/v0.1.3/cuarzo-animation-patch_0.1.3_amd64.run -o "$tmp" && chmod +x "$tmp" && sudo "$tmp"
 ```
 
-补丁保留 Cuarzo 原生 Shelf / Crystals 组件，通过可卸载的 dpkg-divert overlay 部署；卸载补丁会恢复原始可执行文件。
+补丁保留 Cuarzo 原生 Shelf / Crystals 组件，`.run` 内部携带经过 SHA256 校验的安装负载，通过可卸载的 dpkg-divert overlay 部署；执行 `sudo dpkg -r cuarzo-animation-patch` 可恢复原始可执行文件。
 
 每次推送到 `main` 分支，`GitHub Actions` 会自动完成：编译 Linux 7.4 内核 -> 构建 `minbase` chroot -> 纯净度硬断言审计（禁止任何 `gnome-*`、GNOME Shell、Nautilus/Thunar/Dolphin 等重复应用） -> 打包 BIOS/UEFI 双引导 ISO -> QEMU UEFI 实机启动、抓 20 帧屏幕截图、串口输出内存报告并自动打开浏览器与终端验证窗口渲染。
 
