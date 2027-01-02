@@ -75,6 +75,7 @@ def patch_shelf(shelf: Path) -> None:
 
     cpp = shelf / "src/Nodes/DockItem.cpp"
     s = cpp.read_text(encoding="utf-8")
+    s = replace_once(s, "    m_node.enableAutoDamage(true);\\n", "", "remove AKImage-only damage API")
     s = replace_once(
         s,
         "void DockItem::setItemScale(SkScalar scale) noexcept\n{\n",
