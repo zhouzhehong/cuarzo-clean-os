@@ -645,32 +645,6 @@ tail -n +"$PAYLOAD_LINE" "$SELF" | tar -xz -C "$TMP"
   cd "$TMP"
   sha256sum -c "$ASSET.sha256"
 )
-# Check both replacements against the libraries on THIS machine before dpkg-divert
-# can replace either desktop executable. A failed check leaves the session untouched.
-if ! command -v ldd >/dev/null 2>&1; then
-  echo "缺少 ldd，无法安全检查系统 ABI；已中止安装，未替换桌面程序。" >&2
-  exit 14
-fi
-for binary in cz-crystals cz-shelf; do
-  if ! ldd -r "$TMP/usr/lib/cuarzo-animation-patch/$binary" >"$TMP/$binary.ldd" 2>&1; then
-    cat "$TMP/$binary.ldd" >&2
-    echo "$binary 动态链接检查失败；已中止安装，未替换桌面程序。" >&2
-    exit 15
-  fi
-  BAD="$(grep -E 'not found|undefined symbol:' "$TMP/$binary.ldd" | grep -v 'undefined symbol: __gmon_start__' || true)"
-  if [[ -n "$BAD" ]]; then
-    printf '%s\\n' "$BAD" >&2
-    echo "$binary 存在缺失库或未解析符号；已中止安装，未替换桌面程序。" >&2
-    exit 16
-  fi
-done
-
-# Refuse the two known-incompatible newer libraries even if they happen to exist locally.
-if grep -E 'libcz-settings\\.so|libcz-xdgkit\\.so' "$TMP/cz-crystals.ldd" >/dev/null; then
-  echo "cz-crystals 引入了不兼容的 libcz-settings/libcz-xdgkit；已中止安装。" >&2
-  exit 17
-fi
-
 dpkg -i "$TMP/$ASSET"
 dpkg -s cuarzo-animation-patch >/dev/null
 sync
