@@ -58,21 +58,23 @@ jobs:
       - name: Build kernel + rootfs + ISO + QEMU boot test
         timeout-minutes: 105
         run: |
-          sudo python3 scripts/build_all.py > build.log 2>&1 &
-          BPID=$!
-          while kill -0 $BPID 2>/dev/null; do
-            { date -u; echo "--- build.log tail ---"; tail -n 30 build.log; } > status.txt
-            gh release upload v0.1.3 --clobber status.txt || true
-            sleep 40
-          done
-          if ! wait $BPID; then
-            echo "=== BUILD FAILED ===" > build-failure-log.txt
-            tail -n 200 build.log >> build-failure-log.txt
-            gh release upload v0.1.3 --clobber build-failure-log.txt || true
-            exit 1
-          fi
-          { date -u; echo "BUILD & QEMU STAGE SUCCEEDED"; tail -n 50 build.log; } > status.txt
-          gh release upload v0.1.3 --clobber status.txt
+          set -o pipefail
+          sudo python3 scripts/build_all.py 2>&1 | tee build.log
+
+      - name: Upload detailed build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cuarzo-build-log
+          path: build.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Print final build diagnostics
+        if: failure()
+        run: |
+          echo "=== BUILD FAILED: last 240 log lines ==="
+          if [ -f build.log ]; then tail -n 240 build.log; else echo "build.log was not created"; fi
 
       - name: Save prebuilt Linux 7.4 kernel cache even if later stages fail
         if: always()
