@@ -650,6 +650,8 @@ fi
 
 echo "Genie + Dock Wave 补丁安装成功，正在重启。"
 systemctl reboot
+# Never let the shell interpret the appended binary archive as commands.
+exit 0
 
 __CUARZO_PAYLOAD_BELOW__
 """.replace("__PATCH_DEB__", PATCH_DEB)
