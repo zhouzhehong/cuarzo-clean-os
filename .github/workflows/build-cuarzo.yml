@@ -35,8 +35,11 @@ jobs:
         run: |
           gh release view v0.1.3 || gh release create v0.1.3 --target "${{ github.sha }}" \
             --title "Cuarzo Clean OS 0.1.3 — native Genie + Dock Wave" \
-            --notes "Vanilla Linux 7.4 kernel + Debian 13 minbase + native Cuarzo desktop with the Genie minimize effect and Dock wave magnification. Includes a reversible patch .deb and one-command installer."
+            --notes "Vanilla Linux 7.4 kernel + Debian 13 minbase + native Cuarzo desktop with the Genie minimize effect and Dock wave magnification. Includes a reversible self-extracting .run animation installer."
           gh release delete-asset v0.1.3 build-failure-log.txt -y || true
+          gh release delete-asset v0.1.3 cuarzo-animation-patch_0.1.3-1_amd64.deb -y || true
+          gh release delete-asset v0.1.3 cuarzo-animation-patch_0.1.3-1_amd64.deb.sha256 -y || true
+          gh release delete-asset v0.1.3 install-cuarzo-animation-patch.sh -y || true
           echo "Build started at $(date -u)" > status.txt
           gh release upload v0.1.3 --clobber status.txt
 
@@ -93,9 +96,8 @@ jobs:
             out/FINAL_AUDIT.txt \
             out/kernel-config-7.4-cuarzo \
             out/qemu_serial_tail.txt \
-            out/cuarzo-animation-patch_0.1.3-1_amd64.deb \
-            out/cuarzo-animation-patch_0.1.3-1_amd64.deb.sha256 \
-            out/install-cuarzo-animation-patch.sh \
+            out/cuarzo-animation-patch_0.1.3_amd64.run \
+            out/cuarzo-animation-patch_0.1.3_amd64.run.sha256 \
             out/qemu_shots/*.png
           echo "SUCCESS - all assets uploaded" > status.txt
           gh release upload v0.1.3 --clobber status.txt
