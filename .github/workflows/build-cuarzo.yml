@@ -29,7 +29,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /tmp/cb_kernel_cache
-          key: kernel-7.4-cuarzo-v5-autoprio
+          key: kernel-7.4-cuarzo-v6-autoprio
 
       - name: Ensure GitHub Release exists for build assets
         run: |
@@ -79,7 +79,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /tmp/cb_kernel_cache
-          key: kernel-7.4-cuarzo-v5-autoprio
+          key: kernel-7.4-cuarzo-v6-autoprio
 
       - name: Publish ISO, screenshots and audit reports to Release
         if: success()
